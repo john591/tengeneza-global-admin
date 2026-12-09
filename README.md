@@ -16,6 +16,23 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Transactional email
+
+Organization administrator invitations and deletion confirmation codes are sent
+through Resend. Configure these server-side variables in `.env.local` and in the
+deployment environment:
+
+```text
+RESEND_API_KEY=your-resend-api-key
+RESEND_FROM_EMAIL=Tengeneza Admin <verified-sender@example.com>
+ORGANIZATION_DELETE_CODE_SECRET=your-random-secret
+```
+
+Use a verified sender address in Resend and a unique random secret of at least
+32 bytes for `ORGANIZATION_DELETE_CODE_SECRET`. Apply the SQL migrations in
+`lib/supabase/migrations` to the Supabase project before using the email-code
+deletion flow.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
