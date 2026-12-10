@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { Eye } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import EditOrganizationButton from "./components/edit-organization-button";
@@ -14,13 +15,7 @@ type Organization = {
   status: string;
 };
 
-export default async function InstitutionsPage() {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("organizations")
-    .select("id, name, slug, country_code, timezone, currency, status");
-  const organizations = (data ?? []) as Organization[];
-
+export default function InstitutionsPage() {
   return (
     <section className="mx-auto max-w-7xl">
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -44,11 +39,25 @@ export default async function InstitutionsPage() {
         </Link>
       </div>
 
-      {error ? (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
-          Unable to load organizations: {error.message}
-        </div>
-      ) : organizations.length === 0 ? (
+      <Suspense fallback={<OrganizationsLoading />}>
+        <OrganizationsTable />
+      </Suspense>
+    </section>
+  );
+}
+
+async function OrganizationsTable() {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("organizations")
+    .select("id, name, slug, country_code, timezone, currency, status");
+  const organizations = (data ?? []) as Organization[];
+
+  return error ? (
+    <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+      Unable to load organizations: {error.message}
+    </div>
+  ) : organizations.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
           <h2 className="text-lg font-semibold text-slate-800">
             No organizations to display
@@ -117,7 +126,20 @@ export default async function InstitutionsPage() {
             </table>
           </div>
         </div>
-      )}
-    </section>
+  );
+}
+
+function OrganizationsLoading() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+    >
+      <p className="px-5 py-4 text-sm text-slate-500">Loading institutions...</p>
+      <div className="h-12 animate-pulse bg-slate-50" />
+      <div className="h-16 animate-pulse border-t border-slate-100" />
+      <div className="h-16 animate-pulse border-t border-slate-100" />
+    </div>
   );
 }
