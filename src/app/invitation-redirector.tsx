@@ -7,13 +7,18 @@ import { createClient } from "@/lib/supabase/client";
 
 export default function InvitationRedirector() {
   const router = useRouter();
-  const [isInvitationLink, setIsInvitationLink] = useState(false);
+  const [status, setStatus] = useState<"redirecting" | "invitation">(
+    "redirecting"
+  );
 
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.slice(1));
-    if (fragment.get("type") !== "invite") return;
+    if (fragment.get("type") !== "invite") {
+      router.replace("/login");
+      return;
+    }
 
-    setIsInvitationLink(true);
+    setStatus("invitation");
     const supabase = createClient();
 
     let redirected = false;
@@ -32,13 +37,13 @@ export default function InvitationRedirector() {
     return () => subscription.unsubscribe();
   }, [router]);
 
-  if (!isInvitationLink) return null;
-
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-white">
       <div role="status" className="flex items-center gap-3 text-sm font-medium text-slate-700">
         <LoaderCircle className="animate-spin text-teal-700" size={22} />
-        Opening your invitation...
+          {status === "invitation"
+            ? "Opening your invitation..."
+            : "Opening Global Admin..."}
       </div>
     </div>
   );
