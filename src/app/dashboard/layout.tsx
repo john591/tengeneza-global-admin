@@ -1,10 +1,23 @@
 
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import DashboardShell from "./dashboard-shell";
+import DashboardLoading from "./loading";
 
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <Suspense fallback={<DashboardLoading />}>
+      <AuthenticatedDashboard>{children}</AuthenticatedDashboard>
+    </Suspense>
+  );
+}
 
-export default async function DashboardLayout({
+async function AuthenticatedDashboard({
   children,
 }: {
   children: React.ReactNode;
