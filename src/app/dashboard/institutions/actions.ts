@@ -9,8 +9,6 @@ type OrganizationInput = {
   name: string;
   slug: string;
   countryCode: string;
-  timezone: string;
-  currency: string;
 };
 
 type UpdateOrganizationInput = OrganizationInput & {
@@ -44,8 +42,6 @@ export async function updateOrganization(
   const name = input.name?.trim();
   const slug = input.slug?.trim().toLowerCase();
   const countryCode = input.countryCode?.trim().toUpperCase();
-  const timezone = input.timezone?.trim();
-  const currency = input.currency?.trim().toUpperCase();
 
   if (
     !id ||
@@ -53,11 +49,36 @@ export async function updateOrganization(
     !slug ||
     !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) ||
     !/^[A-Z]{2}$/.test(countryCode) ||
-    !timezone ||
-    !/^[A-Z]{3}$/.test(currency) ||
     !["PENDING", "ACTIVE", "SUSPENDED", "CLOSED"].includes(input.status)
   ) {
     return { success: false, message: "Invalid organization information." };
+  }
+
+  const { data: currentOrganization, error: currentOrganizationError } = await supabase
+    .from("organizations")
+    .select("country_code")
+    .eq("id", id)
+    .maybeSingle();
+  if (currentOrganizationError || !currentOrganization) {
+    return { success: false, message: "Organization not found." };
+  }
+  const isChangingCountry =
+    currentOrganization.country_code.trim() !== countryCode;
+
+  const { data: country, error: countryError } = await supabase
+    .from("countries")
+    .select("code, currency, timezone, iso3, subdivision_count")
+    .eq("code", countryCode)
+    .maybeSingle();
+  if (
+    countryError ||
+    !country ||
+    (isChangingCountry && (!country.iso3 || country.subdivision_count < 1))
+  ) {
+    return {
+      success: false,
+      message: "Import this country's administrative subdivisions in Country Management before assigning it to an institution.",
+    };
   }
 
   const { data, error } = await supabase
@@ -66,8 +87,8 @@ export async function updateOrganization(
       name,
       slug,
       country_code: countryCode,
-      timezone,
-      currency,
+      timezone: country.timezone,
+      currency: country.currency,
       status: input.status,
     })
     .eq("id", id)
@@ -127,20 +148,28 @@ export async function createOrganization(input: OrganizationInput) {
   const name = input.name?.trim();
   const slug = input.slug?.trim().toLowerCase();
   const countryCode = input.countryCode?.trim().toUpperCase();
-  const timezone = input.timezone?.trim();
-  const currency = input.currency?.trim().toUpperCase();
 
   if (
     !name ||
     !slug ||
     !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) ||
-    !/^[A-Z]{2}$/.test(countryCode) ||
-    !timezone ||
-    !/^[A-Z]{3}$/.test(currency)
+    !/^[A-Z]{2}$/.test(countryCode)
   ) {
     return {
       success: false,
       message: "Invalid organization information.",
+    };
+  }
+
+  const { data: country, error: countryError } = await supabase
+    .from("countries")
+    .select("code, currency, timezone, iso3, subdivision_count")
+    .eq("code", countryCode)
+    .maybeSingle();
+  if (countryError || !country || !country.iso3 || country.subdivision_count < 1) {
+    return {
+      success: false,
+      message: "Import this country's administrative subdivisions in Country Management before assigning it to an institution.",
     };
   }
 
@@ -151,8 +180,8 @@ export async function createOrganization(input: OrganizationInput) {
       name,
       slug,
       country_code: countryCode,
-      timezone,
-      currency,
+      timezone: country.timezone,
+      currency: country.currency,
       status: "ACTIVE",
       created_by: user.id,
     })

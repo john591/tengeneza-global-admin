@@ -118,12 +118,11 @@ export async function inviteOrganizationAdmin(
     };
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+  const corePlatformUrl =
+    process.env.CORE_PLATFORM_URL?.trim() ||
+    "https://core-platform.tengeneza.app";
   const resendApiKey = process.env.RESEND_API_KEY;
   const resendFromEmail = process.env.RESEND_FROM_EMAIL;
-  if (!siteUrl) {
-    return { success: false, message: "The application URL is not configured." };
-  }
   if (!resendApiKey || !resendFromEmail) {
     return { success: false, message: "Resend email is not configured on the server." };
   }
@@ -157,7 +156,28 @@ export async function inviteOrganizationAdmin(
   }
 
   // 7. Prepare the confirmation URL
-  const redirectUrl = new URL("/accept-invitation", siteUrl);
+  let redirectUrl: URL;
+  try {
+    redirectUrl = new URL("/accept-invitation", corePlatformUrl);
+    const isLocalHttp =
+      redirectUrl.protocol === "http:" &&
+      ["localhost", "127.0.0.1"].includes(redirectUrl.hostname);
+    if (redirectUrl.protocol !== "https:" && !isLocalHttp) {
+      throw new Error("Core Platform URL must use HTTPS.");
+    }
+  } catch {
+    await admin
+      .from("organization_invitations")
+      .update({ status: "FAILED", updated_at: new Date().toISOString() })
+      .eq("id", invitation.id);
+
+    return {
+      success: false,
+      message: "The Core Platform URL is invalid.",
+    };
+  }
+  redirectUrl.searchParams.set("invitation", invitation.id);
+  redirectUrl.searchParams.set("organizationId", organizationId);
 
   // 8. Generate the Supabase Auth link without sending its default email
   const { data: inviteData, error: inviteError } =

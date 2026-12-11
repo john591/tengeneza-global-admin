@@ -52,6 +52,13 @@ export default async function InstitutionDetailsPage({
   if (organizationError || !organizationData) notFound();
   const organization = organizationData as Organization;
 
+  const { data: countryData } = await supabase
+    .from("countries")
+    .select("name")
+    .eq("code", organization.country_code.trim())
+    .maybeSingle();
+  const countryName = countryData?.name ?? organization.country_code.trim();
+
   const { data: memberData, error: memberError } = await supabase.rpc(
     "get_organization_member_directory",
     { p_organization_id: organization.id }
@@ -168,7 +175,7 @@ export default async function InstitutionDetailsPage({
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Country</dt>
                 <dd className="mt-1 flex items-center gap-2 text-sm text-slate-700">
-                  <Globe2 size={15} /> {organization.country_code.trim()}
+                  <Globe2 size={15} /> {countryName}
                 </dd>
               </div>
               <div>

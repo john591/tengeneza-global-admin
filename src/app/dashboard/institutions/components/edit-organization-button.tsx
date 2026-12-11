@@ -14,20 +14,30 @@ type Organization = {
   status: string;
 };
 
+type CountryOption = {
+  code: string;
+  name: string;
+  currency: string;
+  timezone: string;
+};
+
 export default function EditOrganizationButton({
   organization,
+  countries,
 }: {
   organization: Organization;
+  countries: CountryOption[];
 }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [name, setName] = useState(organization.name);
   const [slug, setSlug] = useState(organization.slug);
-  const [countryCode, setCountryCode] = useState(organization.country_code);
-  const [timezone, setTimezone] = useState(organization.timezone);
-  const [currency, setCurrency] = useState(organization.currency);
+  const [countryCode, setCountryCode] = useState(organization.country_code.trim());
   const [status, setStatus] = useState(organization.status.toUpperCase());
+  const selectedCountry = countries.find(
+    (country) => country.code.trim() === countryCode
+  );
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,8 +49,6 @@ export default function EditOrganizationButton({
         name,
         slug,
         countryCode,
-        timezone,
-        currency,
         status: status as "PENDING" | "ACTIVE" | "SUSPENDED" | "CLOSED",
       });
 
@@ -130,15 +138,19 @@ export default function EditOrganizationButton({
                   />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
-                  Country code
-                  <input
+                  Country
+                  <select
                     required
-                    minLength={2}
-                    maxLength={2}
                     value={countryCode}
-                    onChange={(event) => setCountryCode(event.target.value.toUpperCase())}
-                    className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 font-normal outline-none focus:border-teal-600"
-                  />
+                    onChange={(event) => setCountryCode(event.target.value)}
+                    className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 font-normal outline-none focus:border-teal-600"
+                  >
+                    {countries.map((country) => (
+                      <option key={country.code} value={country.code.trim()}>
+                        {country.name}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Currency
@@ -146,8 +158,8 @@ export default function EditOrganizationButton({
                     required
                     minLength={3}
                     maxLength={3}
-                    value={currency}
-                    onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+                    value={selectedCountry?.currency ?? ""}
+                    readOnly
                     className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 font-normal outline-none focus:border-teal-600"
                   />
                 </label>
@@ -155,8 +167,8 @@ export default function EditOrganizationButton({
                   Timezone
                   <input
                     required
-                    value={timezone}
-                    onChange={(event) => setTimezone(event.target.value)}
+                    value={selectedCountry?.timezone ?? ""}
+                    readOnly
                     className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 font-normal outline-none focus:border-teal-600"
                   />
                 </label>

@@ -15,6 +15,15 @@ type Organization = {
   status: string;
 };
 
+type CountryOption = {
+  code: string;
+  name: string;
+  currency: string;
+  timezone: string;
+  iso3: string | null;
+  subdivision_count: number;
+};
+
 export default function InstitutionsPage() {
   return (
     <section className="mx-auto max-w-7xl">
@@ -48,14 +57,25 @@ export default function InstitutionsPage() {
 
 async function OrganizationsTable() {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("organizations")
-    .select("id, name, slug, country_code, timezone, currency, status");
-  const organizations = (data ?? []) as Organization[];
+  const [organizationResult, countryResult] = await Promise.all([
+    supabase
+      .from("organizations")
+      .select("id, name, slug, country_code, timezone, currency, status"),
+    supabase
+      .from("countries")
+      .select("code, name, currency, timezone, iso3, subdivision_count")
+      .order("name"),
+  ]);
+  const organizations = (organizationResult.data ?? []) as Organization[];
+  const countries = (countryResult.data ?? []) as CountryOption[];
 
-  return error ? (
+  return organizationResult.error ? (
     <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
-      Unable to load organizations: {error.message}
+      Unable to load organizations: {organizationResult.error.message}
+    </div>
+  ) : countryResult.error ? (
+    <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+      Unable to load country options: {countryResult.error.message}. Apply the country migration in Supabase.
     </div>
   ) : organizations.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
@@ -88,7 +108,11 @@ async function OrganizationsTable() {
                       <p className="font-semibold text-slate-900">{organization.name}</p>
                       <p className="mt-1 text-xs text-slate-500">{organization.slug}</p>
                     </td>
-                    <td className="px-5 py-4 text-slate-600">{organization.country_code}</td>
+                    <td className="px-5 py-4 text-slate-600">
+                      {countries.find(
+                        (country) => country.code.trim() === organization.country_code.trim()
+                      )?.name ?? organization.country_code.trim()}
+                    </td>
                     <td className="px-5 py-4 text-slate-600">{organization.currency}</td>
                     <td className="px-5 py-4">
                       <span
@@ -102,7 +126,14 @@ async function OrganizationsTable() {
                       </span>
                     </td>
                     <td className="px-3 py-4 text-center">
-                      <EditOrganizationButton organization={organization} />
+                      <EditOrganizationButton
+                        organization={organization}
+                        countries={countries.filter(
+                          (country) =>
+                            country.subdivision_count > 0 ||
+                            country.code.trim() === organization.country_code.trim()
+                        )}
+                      />
                     </td>
                     <td className="px-3 py-4 text-center">
                       <DeleteOrganizationButton

@@ -1,19 +1,30 @@
 
 "use client";
 import { createOrganization } from "../actions";
-import { countries } from "@/lib/data/countries";
+import Link from "next/link";
 
 import { useState } from "react";
 
+type CountryOption = {
+  code: string;
+  name: string;
+  currency: string;
+  timezone: string;
+};
 
-export default function OrganizationForm() {
+export default function OrganizationForm({
+  countries,
+}: {
+  countries: CountryOption[];
+}) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [countryCode, setCountryCode] = useState("CD");
-  const [timezone, setTimezone] = useState("Africa/Kinshasa");
-  const [currency, setCurrency] = useState("CDF");
+  const [countryCode, setCountryCode] = useState(countries[0]?.code.trim() ?? "");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const selectedCountry = countries.find(
+    (country) => country.code.trim() === countryCode
+  );
 
   function generateSlug(value: string) {
     return value
@@ -25,18 +36,6 @@ export default function OrganizationForm() {
       .replace(/^-|-$/g, "");
   }
 
-function handleCountryChange(code: string) {
-  const selectedCountry = countries.find(
-    (country) => country.code === code
-  );
-
-  if (!selectedCountry) return;
-
-  setCountryCode(selectedCountry.code);
-  setTimezone(selectedCountry.timezone);
-  setCurrency(selectedCountry.currency);
-}
-
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage("Saving organization...");
@@ -47,8 +46,6 @@ function handleCountryChange(code: string) {
         name,
         slug,
         countryCode,
-        timezone,
-        currency,
       });
 
       if (!result.success) {
@@ -83,10 +80,23 @@ function handleCountryChange(code: string) {
         </p>
       </div>
 
-      <form
-        onSubmit={handleSubmit}
-        className="space-y-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8"
-      >
+      {countries.length === 0 ? (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900">
+          <p className="font-semibold">
+            Import a country&apos;s subdivisions before creating an institution there.
+          </p>
+          <Link
+            href="/dashboard/countries"
+            className="mt-3 inline-flex cursor-pointer rounded-lg bg-[#123B50] px-4 py-2.5 font-semibold text-white hover:bg-[#167D83]"
+          >
+            Open Country Management
+          </Link>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8"
+        >
         <section>
           <h2 className="mb-5 text-lg font-semibold text-slate-900">
             Institution details
@@ -124,7 +134,7 @@ function handleCountryChange(code: string) {
                 className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
               />
               <p className="mt-2 text-xs text-slate-500">
-                Tenant address: {slug || "your-organization"}.tengeneza.com
+                Tenant address: {slug || "your-organization"}.core-platform.tengeneza.app
               </p>
             </div>
 
@@ -136,34 +146,15 @@ function handleCountryChange(code: string) {
               <select
                 required
                 value={countryCode}
-                onChange={(event) => handleCountryChange(event.target.value)}
+                onChange={(event) => setCountryCode(event.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-teal-600"
               >
                 <option value="">Select a country</option>
-
-                <optgroup label="Africa">
-                  {countries.slice(0, 54).map((country) => (
-                    <option key={country.code} value={country.code}>
-                      {country.name}
-                    </option>
-                  ))}
-                </optgroup>
-
-                <optgroup label="Europe">
-                  {countries.slice(54, 63).map((country) => (
-                    <option key={country.code} value={country.code}>
-                      {country.name}
-                    </option>
-                  ))}
-                </optgroup>
-
-                <optgroup label="Americas">
-                  {countries.slice(63).map((country) => (
-                    <option key={country.code} value={country.code}>
-                      {country.name}
-                    </option>
-                  ))}
-                </optgroup>
+                {countries.map((country) => (
+                  <option key={country.code} value={country.code.trim()}>
+                    {country.name}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -172,7 +163,7 @@ function handleCountryChange(code: string) {
                 Currency
               </label>
               <input
-                value={currency}
+                value={selectedCountry?.currency ?? ""}
                 readOnly
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-700"
               />
@@ -183,7 +174,7 @@ function handleCountryChange(code: string) {
                 Timezone
               </label>
               <input
-                value={timezone}
+                value={selectedCountry?.timezone ?? ""}
                 readOnly
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-700"
               />
@@ -227,7 +218,8 @@ function handleCountryChange(code: string) {
             {saving ? "Saving organization..." : "Create Organization"}
           </button>
         </div>
-      </form>
+        </form>
+      )}
     </div>
   );
 }
