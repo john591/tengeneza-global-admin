@@ -3,7 +3,7 @@ import { connection } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import UsersTable, { type InvitationRecord, type OrganizationOption, type PlatformUser, type RoleAssignment, type GlobalAdminRecord } from "./components/users-table";
+import UsersTable, { type InvitationRecord, type MembershipRecord, type OrganizationOption, type PlatformUser, type RoleAssignment, type GlobalAdminRecord } from "./components/users-table";
 
 export default async function UsersPage() {
   await connection();
@@ -27,11 +27,12 @@ export default async function UsersPage() {
     perPage: 100,
   });
   const authUsers = data?.users ?? [];
-  const [roleResult, globalAdminResult, invitationResult, organizationResult] = await Promise.all([
+  const [roleResult, globalAdminResult, invitationResult, organizationResult, membershipResult] = await Promise.all([
     admin.from("user_roles").select("id, user_id, scope, role, organization_id, created_at, revoked_at").order("created_at", { ascending: false }),
     admin.from("global_admins").select("user_id, status, created_at"),
     admin.from("organization_invitations").select("id, organization_id, email, role, status, auth_user_id, created_at, updated_at").order("created_at", { ascending: false }),
     admin.from("organizations").select("id, name, status").order("name"),
+    admin.from("organization_members").select("id, organization_id, user_id, status, is_primary_admin, joined_at, created_at").order("created_at", { ascending: false }),
   ]);
   const organizationNameById = new Map((organizationResult.data ?? []).map((organization) => [organization.id, organization.name]));
   const accountById = new Map(authUsers.map((account) => [account.id, account]));
@@ -77,6 +78,22 @@ export default async function UsersPage() {
     name: organization.name,
     status: organization.status,
   }));
+  const memberships: MembershipRecord[] = (membershipResult.data ?? []).map((membership) => {
+    const account = accountById.get(membership.user_id);
+    const name = account?.user_metadata?.full_name;
+    return {
+      id: membership.id,
+      userId: membership.user_id,
+      userName: typeof name === "string" ? name : account?.email ?? membership.user_id,
+      email: account?.email ?? "—",
+      organizationId: membership.organization_id,
+      organizationName: organizationNameById.get(membership.organization_id) ?? "Organization unavailable",
+      status: membership.status,
+      isPrimaryAdmin: membership.is_primary_admin,
+      joinedAt: membership.joined_at,
+      createdAt: membership.created_at,
+    };
+  });
 
   return (
     <UsersTable
@@ -99,8 +116,9 @@ export default async function UsersPage() {
       invitations={invitations}
       roles={roles}
       globalAdmins={globalAdmins}
+      memberships={memberships}
       organizations={organizations}
-      loadError={error?.message ?? roleResult.error?.message ?? globalAdminResult.error?.message ?? invitationResult.error?.message ?? organizationResult.error?.message ?? ""}
+      loadError={error?.message ?? roleResult.error?.message ?? globalAdminResult.error?.message ?? invitationResult.error?.message ?? organizationResult.error?.message ?? membershipResult.error?.message ?? ""}
       hasMoreUsers={authUsers.length === 100}
     />
   );

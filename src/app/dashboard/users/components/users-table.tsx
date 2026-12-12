@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Eye, KeyRound, Mail, Pencil, Plus, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
+import { Eye, KeyRound, Mail, Pencil, Plus, ShieldCheck, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import { useState, useTransition, type FormEvent, type ReactNode } from "react";
 import {
   assignOrganizationRoles,
@@ -10,6 +10,7 @@ import {
   revokeOrganizationRole,
   setGlobalAdminStatus,
   updateInvitationStatus,
+  updateOrganizationMemberStatus,
   updatePlatformUser,
 } from "../actions";
 
@@ -47,6 +48,19 @@ export type InvitationRecord = {
 
 export type OrganizationOption = { id: string; name: string; status: string };
 
+export type MembershipRecord = {
+  id: string;
+  userId: string;
+  userName: string;
+  email: string;
+  organizationId: string;
+  organizationName: string;
+  status: string;
+  isPrimaryAdmin: boolean;
+  joinedAt: string | null;
+  createdAt: string;
+};
+
 export type PlatformUser = {
   id: string;
   fullName: string;
@@ -59,7 +73,7 @@ export type PlatformUser = {
   globalAdmin: GlobalAdminRecord | null;
 };
 
-type Dialog = "view" | "edit" | "delete" | "invitations" | "roles" | "globalAdmins" | "create" | "userRoles" | null;
+type Dialog = "view" | "edit" | "delete" | "invitations" | "roles" | "globalAdmins" | "members" | "create" | "userRoles" | null;
 
 function formatDate(value: string | null) {
   if (!value) return "—";
@@ -93,6 +107,7 @@ export default function UsersTable({
   invitations,
   roles,
   globalAdmins,
+  memberships,
   organizations,
   loadError,
   hasMoreUsers,
@@ -102,6 +117,7 @@ export default function UsersTable({
   invitations: InvitationRecord[];
   roles: RoleAssignment[];
   globalAdmins: GlobalAdminRecord[];
+  memberships: MembershipRecord[];
   organizations: OrganizationOption[];
   loadError: string;
   hasMoreUsers: boolean;
@@ -221,6 +237,16 @@ export default function UsersTable({
     });
   }
 
+  function runMembershipChange(membership: MembershipRecord, status: "ACTIVE" | "SUSPENDED" | "REMOVED") {
+    if (status === "REMOVED" && !window.confirm(`Remove ${membership.userName} from ${membership.organizationName}? Their organization roles will also be revoked.`)) return;
+    setMessage("");
+    startTransition(async () => {
+      const result = await updateOrganizationMemberStatus(membership.id, status);
+      setMessage(result.message);
+      if (result.success) router.refresh();
+    });
+  }
+
   const activeOrganizations = organizations.filter((organization) => organization.status === "ACTIVE");
 
   return (
@@ -240,6 +266,9 @@ export default function UsersTable({
           </button>
           <button type="button" onClick={() => openDialog("globalAdmins")} className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:border-teal-500 hover:text-teal-800">
             <ShieldCheck size={16} /> Global Admin
+          </button>
+          <button type="button" onClick={() => openDialog("members")} className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:border-teal-500 hover:text-teal-800">
+            <UsersRound size={16} /> Organization Members
           </button>
           <button type="button" onClick={() => openDialog("create")} className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-teal-700 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800">
             <UserPlus size={16} /> Create user
@@ -404,6 +433,32 @@ export default function UsersTable({
               <table className="w-full min-w-[650px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">User</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th><th className="px-4 py-3">Actions</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">{globalAdmins.map((record) => <tr key={record.userId}><td className="px-4 py-3">{record.userName}<span className="block text-xs text-slate-500">{record.email}</span></td><td className="px-4 py-3">{record.status}</td><td className="px-4 py-3">{formatDate(record.createdAt)}</td><td className="px-4 py-3"><div className="flex gap-2"><button type="button" disabled={pending || record.userId === currentUserId || record.status === "ACTIVE"} onClick={() => runGlobalAdminChange(record.userId, "ACTIVE")} className="cursor-pointer rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50">Activate</button><button type="button" disabled={pending || record.userId === currentUserId || record.status === "SUSPENDED"} onClick={() => runGlobalAdminChange(record.userId, "SUSPENDED")} className="cursor-pointer rounded-md border border-amber-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">Suspend</button><button type="button" disabled={pending || record.userId === currentUserId} onClick={() => runGlobalAdminChange(record.userId, "REMOVED")} className="cursor-pointer rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">Remove</button></div></td></tr>)}</tbody>
+              </table>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {dialog === "members" && (
+        <Modal title="Organization members" onClose={closeDialog} wide>
+          <p className="mb-4 text-sm text-slate-500">Suspending or removing a member also revokes their roles for that organization. Reactivating a member does not restore those roles.</p>
+          {message && <ActionMessage message={message} />}
+          {memberships.length === 0 ? <p className="rounded-lg bg-slate-50 p-5 text-sm text-slate-500">No organization memberships found.</p> : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[900px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Member</th><th className="px-4 py-3">Organization</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Primary admin</th><th className="px-4 py-3">Joined</th><th className="px-4 py-3">Actions</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">{memberships.map((membership) => <tr key={membership.id}>
+                  <td className="px-4 py-3">{membership.userName}<span className="block text-xs text-slate-500">{membership.email}</span></td>
+                  <td className="px-4 py-3">{membership.organizationName}</td>
+                  <td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${membership.status === "ACTIVE" ? "bg-emerald-100 text-emerald-800" : membership.status === "SUSPENDED" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{membership.status}</span></td>
+                  <td className="px-4 py-3">{membership.isPrimaryAdmin ? "Yes" : "No"}</td>
+                  <td className="px-4 py-3">{formatDate(membership.joinedAt)}</td>
+                  <td className="px-4 py-3"><div className="flex gap-2">
+                    {membership.status !== "ACTIVE" && <button type="button" disabled={pending} onClick={() => runMembershipChange(membership, "ACTIVE")} className="cursor-pointer rounded-md border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50">Activate</button>}
+                    {membership.status === "ACTIVE" && <button type="button" disabled={pending} onClick={() => runMembershipChange(membership, "SUSPENDED")} className="cursor-pointer rounded-md border border-amber-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">Suspend</button>}
+                    {membership.status !== "REMOVED" && <button type="button" disabled={pending} onClick={() => runMembershipChange(membership, "REMOVED")} className="cursor-pointer rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">Remove</button>}
+                  </div></td>
+                </tr>)}</tbody>
               </table>
             </div>
           )}

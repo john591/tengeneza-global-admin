@@ -299,3 +299,53 @@ export async function updateInvitationStatus(
   revalidatePath("/dashboard/users");
   return { success: true, message: `Invitation status set to ${status}.` };
 }
+
+export async function updateOrganizationMemberStatus(
+  membershipId: string,
+  status: "ACTIVE" | "SUSPENDED" | "REMOVED"
+): Promise<UserActionResult> {
+  const authorization = await authorizeSuperuser();
+  if (authorization.error) return { success: false, message: authorization.error };
+  if (!validUserId(membershipId)) return { success: false, message: "Select a valid organization membership." };
+
+  const admin = createAdminClient();
+  const { data: membership, error: lookupError } = await admin
+    .from("organization_members")
+    .select("id, user_id, organization_id, status")
+    .eq("id", membershipId)
+    .maybeSingle();
+  if (lookupError || !membership) return { success: false, message: "Organization membership not found." };
+
+  if (status === "ACTIVE") {
+    const { data: organization, error: organizationError } = await admin
+      .from("organizations")
+      .select("status")
+      .eq("id", membership.organization_id)
+      .maybeSingle();
+    if (organizationError || organization?.status !== "ACTIVE") {
+      return { success: false, message: "Only members of an active organization can be activated." };
+    }
+  }
+
+  if (status !== "ACTIVE") {
+    const { error: revokeError } = await admin
+      .from("user_roles")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("user_id", membership.user_id)
+      .eq("organization_id", membership.organization_id)
+      .is("revoked_at", null);
+    if (revokeError) return { success: false, message: `Could not revoke this member's organization roles: ${revokeError.message}` };
+  }
+
+  const { error: updateError } = await admin
+    .from("organization_members")
+    .update({
+      status,
+      ...(status === "ACTIVE" ? {} : { is_primary_admin: false }),
+    })
+    .eq("id", membershipId);
+  if (updateError) return { success: false, message: updateError.message };
+
+  revalidatePath("/dashboard/users");
+  return { success: true, message: `Organization member status set to ${status}.` };
+}
