@@ -15,6 +15,15 @@ type OrganizationLocation = {
   locationSource: "exact" | "commune" | "province" | "country" | null;
   storedLatitude: number | null;
   storedLongitude: number | null;
+  coverage: CoverageArea[];
+};
+
+type CoverageArea = {
+  id: string;
+  name: string;
+  countryName: string;
+  kind: "province" | "commune";
+  geometry: unknown;
 };
 
 type CountryOption = {
@@ -90,6 +99,7 @@ export default function OrganizationLocationMap({
                   longitude: organization.longitude as number,
                   locationSource: organization.locationSource ?? "country",
                 }))}
+                coverage={organizations.flatMap((organization) => organization.coverage)}
               />
               {located.length === 0 && accessToken && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center text-sm font-medium text-slate-700">

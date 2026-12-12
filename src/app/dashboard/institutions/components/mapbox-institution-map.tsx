@@ -1,7 +1,8 @@
 "use client";
 
 import type { Map as MapboxMap } from "mapbox-gl/esm";
-import { useEffect, useRef, useState } from "react";
+import type { GeoJSONSource } from "mapbox-gl/esm";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type InstitutionMarker = {
   id: string;
@@ -12,17 +13,86 @@ type InstitutionMarker = {
   locationSource: "exact" | "commune" | "province" | "country";
 };
 
+type CoverageArea = {
+  id: string;
+  name: string;
+  countryName: string;
+  kind: "province" | "commune";
+  geometry: unknown;
+};
+
+type Position = [number, number];
+type PolygonGeometry =
+  | { type: "Polygon"; coordinates: Position[][] }
+  | { type: "MultiPolygon"; coordinates: Position[][][] };
+
+function normalizeGeometry(value: unknown): PolygonGeometry | null {
+  let geometry = value;
+  if (typeof geometry === "string") {
+    try {
+      geometry = JSON.parse(geometry);
+    } catch {
+      return null;
+    }
+  }
+  if (!geometry || typeof geometry !== "object") return null;
+  const candidate = geometry as { type?: unknown; coordinates?: unknown };
+  const isPosition = (point: unknown): point is Position =>
+    Array.isArray(point) && point.length >= 2 &&
+    typeof point[0] === "number" && Number.isFinite(point[0]) &&
+    typeof point[1] === "number" && Number.isFinite(point[1]);
+  if (candidate.type === "Polygon" && Array.isArray(candidate.coordinates)) {
+    const coordinates = candidate.coordinates.filter((ring): ring is Position[] =>
+      Array.isArray(ring) && ring.every(isPosition)
+    );
+    return coordinates.length ? { type: "Polygon", coordinates } : null;
+  }
+  if (candidate.type === "MultiPolygon" && Array.isArray(candidate.coordinates)) {
+    const coordinates = candidate.coordinates.map((polygon) =>
+      Array.isArray(polygon)
+        ? polygon.filter((ring): ring is Position[] => Array.isArray(ring) && ring.every(isPosition))
+        : []
+    ).filter((polygon) => polygon.length > 0);
+    return coordinates.length ? { type: "MultiPolygon", coordinates } : null;
+  }
+  return null;
+}
+
 export default function MapboxInstitutionMap({
   accessToken,
   institutions,
+  coverage,
 }: {
   accessToken: string;
   institutions: InstitutionMarker[];
+  coverage: CoverageArea[];
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapboxMap | null>(null);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const coverageData = useMemo(() => {
+    const seen = new Set<string>();
+    return {
+      type: "FeatureCollection" as const,
+      features: coverage.flatMap((area) => {
+        if (seen.has(area.id)) return [];
+        seen.add(area.id);
+        const geometry = normalizeGeometry(area.geometry);
+        if (!geometry) return [];
+        return [{
+          type: "Feature" as const,
+          id: area.id,
+          properties: {
+            name: area.name,
+            countryName: area.countryName,
+            kind: area.kind,
+          },
+          geometry,
+        }];
+      }),
+    };
+  }, [coverage]);
 
   useEffect(() => {
     if (!accessToken || !containerRef.current) return;
@@ -72,6 +142,41 @@ export default function MapboxInstitutionMap({
       mapInstance?.remove();
     };
   }, [accessToken]);
+
+  useEffect(() => {
+    if (!map || !ready) return;
+    const source = map.getSource("institution-coverage") as GeoJSONSource | undefined;
+    if (source) {
+      source.setData(coverageData as never);
+    } else {
+      map.addSource("institution-coverage", {
+        type: "geojson",
+        data: coverageData as never,
+      });
+    }
+    if (!map.getLayer("institution-coverage-fill")) {
+      map.addLayer({
+        id: "institution-coverage-fill",
+        type: "fill",
+        source: "institution-coverage",
+        paint: {
+          "fill-color": ["match", ["get", "kind"], "commune", "#FACC15", "#00A86B"],
+          "fill-opacity": ["match", ["get", "kind"], "commune", 0.52, 0.34],
+          "fill-outline-color": ["match", ["get", "kind"], "commune", "#9A6700", "#047857"],
+        },
+      });
+      map.addLayer({
+        id: "institution-coverage-outline",
+        type: "line",
+        source: "institution-coverage",
+        paint: {
+          "line-color": ["match", ["get", "kind"], "commune", "#8A5A00", "#006B3D"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 0, 0.8, 5, 1.8, 9, 2.4],
+          "line-opacity": 0.95,
+        },
+      });
+    }
+  }, [coverageData, map, ready]);
 
   useEffect(() => {
     if (!map || !ready) return;
@@ -160,6 +265,12 @@ export default function MapboxInstitutionMap({
   return (
     <div className="relative h-[600px] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#e8f2f3]">
       <div ref={containerRef} role="region" aria-label="Map of institution locations" className="h-full w-full" />
+      {coverage.length > 0 && (
+        <div className="absolute bottom-4 left-4 z-10 flex flex-wrap gap-3 rounded-lg bg-white/95 px-3 py-2 text-xs font-medium text-slate-700 shadow">
+          <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#00A86B]" />Assigned province</span>
+          <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#FACC15]" />Assigned commune / subdivision</span>
+        </div>
+      )}
       {!ready && !error && (
         <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 text-sm text-slate-700">
           Loading Mapbox map...

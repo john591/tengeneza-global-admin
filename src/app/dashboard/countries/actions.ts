@@ -429,6 +429,18 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
     mapUnavailable = true;
   }
 
+  const provinceGeometryByCode = new Map(
+    mapFeatures.map((feature) => [feature.code.trim(), feature.geometry])
+  );
+  const subdivisionFeaturesForGeometry = subdivisionMapFeatures.length
+    ? subdivisionMapFeatures
+    : country?.subdivision_level === 1
+      ? mapFeatures
+      : [];
+  const subdivisionGeometryByCode = new Map(
+    subdivisionFeaturesForGeometry.map((feature) => [feature.code.trim(), feature.geometry])
+  );
+
   return {
     success: true as const,
     provinces: provinces.map(({ id, code: provinceCode, nom, country_code, geom, latitude, longitude }) => ({
@@ -439,6 +451,7 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
       hasGeometry: Boolean(geom),
       latitude,
       longitude,
+      geometry: provinceGeometryByCode.get(provinceCode.trim()) ?? null,
     })),
     institutionProvinceCodes: provinces
       .filter((province) => institutionProvinceIds.has(province.id))
@@ -456,6 +469,7 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
       hasGeometry: Boolean(subdivision.geom),
       latitude: subdivision.latitude,
       longitude: subdivision.longitude,
+      geometry: subdivisionGeometryByCode.get(subdivision.code.trim()) ?? null,
       provinceName: subdivision.province_id
         ? provinceNames.get(subdivision.province_id) ?? "—"
         : "—",

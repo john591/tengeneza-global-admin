@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import EditOrganizationButton from "./components/edit-organization-button";
 import DeleteOrganizationButton from "./components/delete-organization-button";
 import OrganizationLocationMap from "./components/organization-location-map";
+import { getCountryAdministrativeDivisions } from "../countries/actions";
 
 type Organization = {
   id: string;
@@ -139,6 +140,40 @@ async function OrganizationsTable() {
   const countryNameByCode = new Map(
     countries.map((country) => [country.code.trim(), country.name])
   );
+  const countryCodesForMap = [...new Set(organizations.map((organization) => organization.country_code.trim()))];
+  const countryMapData = new Map<string, Awaited<ReturnType<typeof getCountryAdministrativeDivisions>>>();
+  await Promise.all(countryCodesForMap.map(async (code) => {
+    countryMapData.set(code, await getCountryAdministrativeDivisions(code));
+  }));
+  const coverageByOrganization = new Map<string, { id: string; name: string; countryName: string; kind: "province" | "commune"; geometry: unknown }[]>();
+  for (const organization of organizations) {
+    const code = organization.country_code.trim();
+    const result = countryMapData.get(code);
+    if (!result?.success) continue;
+    const provinceIds = new Set(provinceAssignmentsByOrganization.get(organization.id) ?? []);
+    const communeIds = new Set(communeAssignmentsByOrganization.get(organization.id) ?? []);
+    const areas = [
+      ...result.provinces
+        .filter((province) => provinceIds.has(province.id) && province.geometry)
+        .map((province) => ({
+          id: `province-${province.id}`,
+          name: province.name,
+          countryName: countryNameByCode.get(code) ?? code,
+          kind: "province" as const,
+          geometry: province.geometry,
+        })),
+      ...result.subdivisions
+        .filter((subdivision) => communeIds.has(subdivision.id) && subdivision.geometry)
+        .map((subdivision) => ({
+          id: `commune-${subdivision.id}`,
+          name: subdivision.name,
+          countryName: countryNameByCode.get(code) ?? code,
+          kind: "commune" as const,
+          geometry: subdivision.geometry,
+        })),
+    ];
+    coverageByOrganization.set(organization.id, areas);
+  }
   const mapOrganizations = organizations.map((organization) => {
     let latitude = organization.latitude;
     let longitude = organization.longitude;
@@ -192,6 +227,7 @@ async function OrganizationsTable() {
       latitude,
       longitude,
       locationSource,
+      coverage: coverageByOrganization.get(organization.id) ?? [],
       storedLatitude: organization.latitude,
       storedLongitude: organization.longitude,
     };
