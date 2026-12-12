@@ -145,37 +145,64 @@ export default function MapboxInstitutionMap({
 
   useEffect(() => {
     if (!map || !ready) return;
-    const source = map.getSource("institution-coverage") as GeoJSONSource | undefined;
-    if (source) {
-      source.setData(coverageData as never);
-    } else {
-      map.addSource("institution-coverage", {
-        type: "geojson",
-        data: coverageData as never,
-      });
-    }
-    if (!map.getLayer("institution-coverage-fill")) {
-      map.addLayer({
-        id: "institution-coverage-fill",
-        type: "fill",
-        source: "institution-coverage",
-        paint: {
-          "fill-color": ["match", ["get", "kind"], "commune", "#F2B705", "#00A86B"],
-          "fill-opacity": ["match", ["get", "kind"], "commune", 0.9, 0.82],
-          "fill-outline-color": ["match", ["get", "kind"], "commune", "#805D00", "#005C3B"],
-        },
-      });
-      map.addLayer({
-        id: "institution-coverage-outline",
-        type: "line",
-        source: "institution-coverage",
-        paint: {
-          "line-color": ["match", ["get", "kind"], "commune", "#704D00", "#004D32"],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 0, 1.1, 5, 2.1, 9, 2.8],
-          "line-opacity": 0.95,
-        },
-      });
-    }
+    let cancelled = false;
+
+    const ensureCoverageLayers = () => {
+      if (cancelled) return;
+
+      try {
+        // Mapbox temporarily clears its Style while a style is loading or
+        // being replaced. getSource/getLayer dereference that Style internally,
+        // so only access them after the style reports itself ready.
+        if (!map.isStyleLoaded() || !map.getStyle()) return;
+
+        const source = map.getSource("institution-coverage") as GeoJSONSource | undefined;
+        if (source) {
+          source.setData(coverageData as never);
+        } else {
+          map.addSource("institution-coverage", {
+            type: "geojson",
+            data: coverageData as never,
+          });
+        }
+
+        if (!map.getLayer("institution-coverage-fill")) {
+          map.addLayer({
+            id: "institution-coverage-fill",
+            type: "fill",
+            source: "institution-coverage",
+            paint: {
+              "fill-color": ["match", ["get", "kind"], "commune", "#F2B705", "#00A86B"],
+              "fill-opacity": ["match", ["get", "kind"], "commune", 0.9, 0.82],
+              "fill-outline-color": ["match", ["get", "kind"], "commune", "#805D00", "#005C3B"],
+            },
+          });
+        }
+        if (!map.getLayer("institution-coverage-outline")) {
+          map.addLayer({
+            id: "institution-coverage-outline",
+            type: "line",
+            source: "institution-coverage",
+            paint: {
+              "line-color": ["match", ["get", "kind"], "commune", "#704D00", "#004D32"],
+              "line-width": ["interpolate", ["linear"], ["zoom"], 0, 1.1, 5, 2.1, 9, 2.8],
+              "line-opacity": 0.95,
+            },
+          });
+        }
+      } catch {
+        // A style can be replaced between its readiness check and a Mapbox
+        // operation. Its next style.load event retries source/layer setup.
+      }
+    };
+
+    map.on("style.load", ensureCoverageLayers);
+    ensureCoverageLayers();
+
+    return () => {
+      cancelled = true;
+      map.off("style.load", ensureCoverageLayers);
+    };
   }, [coverageData, map, ready]);
 
   useEffect(() => {
