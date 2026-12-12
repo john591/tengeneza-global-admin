@@ -60,7 +60,7 @@ export default function CountryAdministrativeBrowser({
   const [countryCode, setCountryCode] = useState(initialCountry?.code.trim() ?? "");
   const [provinces, setProvinces] = useState<Province[]>([]);
   const [subdivisions, setSubdivisions] = useState<Subdivision[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [provinceSearch, setProvinceSearch] = useState("");
   const [institutionsOpen, setInstitutionsOpen] = useState(false);
@@ -108,6 +108,7 @@ export default function CountryAdministrativeBrowser({
 
     async function loadCountryData() {
       if (!countryCode) {
+        setLoading(false);
         setProvinces([]);
         setSubdivisions([]);
         setMapFeatures([]);
@@ -184,17 +185,9 @@ export default function CountryAdministrativeBrowser({
 
       {!selectedCountry ? (
         <p className="p-5 text-sm text-slate-500">Add a country to view its subdivisions.</p>
-      ) : loading ? (
-        <p role="status" className="p-5 text-sm text-slate-500">
-          Loading the map and administrative areas for {selectedCountry.name}...
-        </p>
-      ) : error ? (
-        <p role="alert" className="m-5 rounded-lg bg-red-50 p-4 text-sm text-red-800">
-          {error}
-        </p>
       ) : (
-        <div className="grid min-w-0 gap-5 p-5 xl:grid-cols-2">
-          <div className="min-w-0 xl:col-span-2">
+        <div className="space-y-5 p-5">
+          <div className="min-w-0">
             <p className="mb-3 text-sm text-slate-600">
               Country centre: {selectedCountry.latitude ?? "—"}, {selectedCountry.longitude ?? "—"}
             </p>
@@ -207,12 +200,24 @@ export default function CountryAdministrativeBrowser({
               institutionProvinceCodes={institutionProvinceCodes}
               institutionProvinceNames={institutionProvinceNames}
             />
+            {loading && (
+              <p role="status" className="mt-2 text-sm text-slate-500">
+                Loading administrative areas for {selectedCountry.name}… The globe stays visible.
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="mt-2 rounded-lg bg-red-50 p-4 text-sm text-red-800">
+                {error}
+              </p>
+            )}
             {mapUnavailable && mapFeatures.length === 0 && (
               <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                The world map and selected country are shown, but province boundaries could not be loaded.
+                Province boundaries could not be loaded. The Mapbox globe remains available.
               </p>
             )}
           </div>
+          {!loading && !error && (
+          <div className="grid min-w-0 gap-5 xl:grid-cols-2">
           <div className="flex min-w-0 flex-wrap items-end gap-3 xl:col-span-2">
             <label className="min-w-56 flex-1 text-sm font-medium text-slate-700 sm:max-w-md">
               Search provinces
@@ -283,6 +288,8 @@ export default function CountryAdministrativeBrowser({
               longitude: subdivision.longitude ?? "—",
             }))}
           />
+          </div>
+          )}
         </div>
       )}
       {institutionsOpen && selectedCountry && (

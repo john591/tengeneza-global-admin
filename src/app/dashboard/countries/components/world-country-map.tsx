@@ -1,6 +1,6 @@
 "use client";
 
-import type { Map as MapboxMap } from "mapbox-gl/esm";
+import type { GeoJSONSource, Map as MapboxMap } from "mapbox-gl/esm";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type Position = [number, number];
@@ -105,6 +105,10 @@ export default function WorldCountryMap({
       try {
         const mapboxgl = await import("mapbox-gl/esm");
         if (cancelled || !containerRef.current) return;
+        if (!mapboxgl.supported()) {
+          setError("Mapbox requires WebGL. Enable hardware acceleration in your browser and reload the page.");
+          return;
+        }
 
         mapInstance = new mapboxgl.Map({
           accessToken,
@@ -118,72 +122,8 @@ export default function WorldCountryMap({
         mapInstance.addControl(new mapboxgl.NavigationControl(), "top-right");
         mapInstance.once("load", () => {
           if (cancelled || !mapInstance) return;
-          try {
-            mapInstance.addSource("world-countries", {
-              type: "vector",
-              url: "mapbox://mapbox.country-boundaries-v1",
-            });
-            mapInstance.addLayer({
-              id: "world-country-fill",
-              type: "fill",
-              source: "world-countries",
-              "source-layer": "country_boundaries",
-              slot: "middle",
-              paint: {
-                "fill-color": [
-                  "case",
-                  ["==", ["get", "iso_3166_1"], countryCodeNormalized],
-                  "#B9E8CC",
-                  "#E8EEEC",
-                ],
-                "fill-opacity": 0.88,
-                "fill-outline-color": "#9AADA5",
-              },
-              filter: ["==", ["get", "disputed"], "false"],
-            });
-            mapInstance.addSource("selected-country-divisions", {
-              type: "geojson",
-              data: divisions as never,
-            });
-            if (divisions.features.length > 0) {
-              mapInstance.addLayer({
-                id: "selected-country-provinces",
-                type: "fill",
-                source: "selected-country-divisions",
-                slot: "middle",
-                paint: {
-                  "fill-color": [
-                    "case",
-                    ["==", ["get", "hasInstitution"], true],
-                    "#008F4C",
-                    "#DCEFE4",
-                  ],
-                  "fill-opacity": 0.92,
-                  "fill-outline-color": "#FFFFFF",
-                },
-              });
-            }
-            mapInstance.addLayer({
-              id: "selected-country-outline",
-              type: "line",
-              source: "world-countries",
-              "source-layer": "country_boundaries",
-              slot: "middle",
-              filter: [
-                "all",
-                ["==", ["get", "iso_3166_1"], countryCodeNormalized],
-                ["==", ["get", "disputed"], "false"],
-              ],
-              paint: {
-                "line-color": "#006B3D",
-                "line-width": 2.5,
-              },
-            });
-            mapInstance.resize();
-            setMap(mapInstance);
-          } catch (layerError) {
-            setError(layerError instanceof Error ? layerError.message : "Could not draw world countries.");
-          }
+          mapInstance.resize();
+          setMap(mapInstance);
         });
         mapInstance.on("error", (event) => {
           if (!cancelled && event.error) setError(event.error.message);
@@ -200,14 +140,103 @@ export default function WorldCountryMap({
       cancelled = true;
       mapInstance?.remove();
     };
-  }, [
-    accessToken,
-    countryCodeNormalized,
-    countryLatitude,
-    countryLongitude,
-    divisions,
-    retry,
-  ]);
+  }, [accessToken, retry]);
+
+  useEffect(() => {
+    if (!map || !map.isStyleLoaded()) return;
+
+    try {
+      if (!map.getSource("world-countries")) {
+        map.addSource("world-countries", {
+          type: "vector",
+          url: "mapbox://mapbox.country-boundaries-v1",
+        });
+      }
+      if (!map.getLayer("world-country-fill")) {
+        map.addLayer({
+          id: "world-country-fill",
+          type: "fill",
+          source: "world-countries",
+          "source-layer": "country_boundaries",
+          slot: "middle",
+          paint: {
+            "fill-color": [
+              "case",
+              ["==", ["get", "iso_3166_1"], countryCodeNormalized],
+              "#B9E8CC",
+              "#E8EEEC",
+            ],
+            "fill-opacity": 0.88,
+            "fill-outline-color": "#9AADA5",
+          },
+          filter: ["==", ["get", "disputed"], "false"],
+        });
+      } else {
+        map.setPaintProperty("world-country-fill", "fill-color", [
+          "case",
+          ["==", ["get", "iso_3166_1"], countryCodeNormalized],
+          "#B9E8CC",
+          "#E8EEEC",
+        ]);
+      }
+
+      const divisionSource = map.getSource("selected-country-divisions") as GeoJSONSource | undefined;
+      if (divisionSource) {
+        divisionSource.setData(divisions as never);
+      } else {
+        map.addSource("selected-country-divisions", {
+          type: "geojson",
+          data: divisions as never,
+        });
+      }
+      if (!map.getLayer("selected-country-provinces")) {
+        map.addLayer({
+          id: "selected-country-provinces",
+          type: "fill",
+          source: "selected-country-divisions",
+          slot: "middle",
+          paint: {
+            "fill-color": [
+              "case",
+              ["==", ["get", "hasInstitution"], true],
+              "#008F4C",
+              "#DCEFE4",
+            ],
+            "fill-opacity": 0.92,
+            "fill-outline-color": "#FFFFFF",
+          },
+        });
+      }
+      if (!map.getLayer("selected-country-outline")) {
+        map.addLayer({
+          id: "selected-country-outline",
+          type: "line",
+          source: "world-countries",
+          "source-layer": "country_boundaries",
+          slot: "middle",
+          filter: [
+            "all",
+            ["==", ["get", "iso_3166_1"], countryCodeNormalized],
+            ["==", ["get", "disputed"], "false"],
+          ],
+          paint: {
+            "line-color": "#006B3D",
+            "line-width": 2.5,
+          },
+        });
+      } else {
+        map.setFilter("selected-country-outline", [
+          "all",
+          ["==", ["get", "iso_3166_1"], countryCodeNormalized],
+          ["==", ["get", "disputed"], "false"],
+        ]);
+      }
+      map.setCenter([countryLongitude ?? 0, countryLatitude ?? 20]);
+      setError("");
+    } catch (layerError) {
+      setError(layerError instanceof Error ? layerError.message : "Could not draw world countries.");
+    }
+  }, [map, countryCodeNormalized, countryLatitude, countryLongitude, divisions]);
 
   if (!accessToken) {
     return (
