@@ -160,9 +160,9 @@ export default function MapboxInstitutionMap({
         type: "fill",
         source: "institution-coverage",
         paint: {
-          "fill-color": ["match", ["get", "kind"], "commune", "#FACC15", "#00A86B"],
-          "fill-opacity": ["match", ["get", "kind"], "commune", 0.52, 0.34],
-          "fill-outline-color": ["match", ["get", "kind"], "commune", "#9A6700", "#047857"],
+          "fill-color": ["match", ["get", "kind"], "commune", "#F2B705", "#00A86B"],
+          "fill-opacity": ["match", ["get", "kind"], "commune", 0.9, 0.82],
+          "fill-outline-color": ["match", ["get", "kind"], "commune", "#805D00", "#005C3B"],
         },
       });
       map.addLayer({
@@ -170,8 +170,8 @@ export default function MapboxInstitutionMap({
         type: "line",
         source: "institution-coverage",
         paint: {
-          "line-color": ["match", ["get", "kind"], "commune", "#8A5A00", "#006B3D"],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 0, 0.8, 5, 1.8, 9, 2.4],
+          "line-color": ["match", ["get", "kind"], "commune", "#704D00", "#004D32"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 0, 1.1, 5, 2.1, 9, 2.8],
           "line-opacity": 0.95,
         },
       });
