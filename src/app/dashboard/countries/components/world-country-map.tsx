@@ -232,7 +232,6 @@ export default function WorldCountryMap({
         ]);
       }
       map.setCenter([countryLongitude ?? 0, countryLatitude ?? 20]);
-      setError("");
     } catch (layerError) {
       setError(layerError instanceof Error ? layerError.message : "Could not draw world countries.");
     }
@@ -265,7 +264,12 @@ export default function WorldCountryMap({
         </div>
       </div>
       <div className="relative h-[420px] w-full sm:h-[520px]">
-        <div ref={containerRef} role="region" aria-label={`World map with ${countryName} highlighted`} className="absolute inset-0" />
+        <div
+          ref={containerRef}
+          role="region"
+          aria-label={`World map with ${countryName} highlighted`}
+          className="h-full w-full"
+        />
         {!map && !error && (
           <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-[#E8F0ED]/70 text-sm text-slate-700">
             Loading world map...
