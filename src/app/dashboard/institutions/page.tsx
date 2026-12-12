@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { Eye } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
@@ -63,6 +64,7 @@ export default function InstitutionsPage() {
 }
 
 async function OrganizationsTable() {
+  await connection();
   const supabase = await createClient();
   const [organizationResult, countryResult] = await Promise.all([
     supabase
