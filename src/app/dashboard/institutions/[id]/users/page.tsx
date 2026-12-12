@@ -4,7 +4,7 @@ import { redirect, notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-import InviteUserForm from "./components/invite-user-form";
+import InstitutionUsersManager, { type InstitutionUser } from "./components/institution-users-manager";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -44,6 +44,52 @@ export default async function InstitutionUsersPage({
   if (error || !organization) {
     notFound();
   }
+
+  const [membershipResult, roleResult] = await Promise.all([
+    admin
+      .from("organization_members")
+      .select("id, user_id, status, is_primary_admin, joined_at, created_at")
+      .eq("organization_id", organization.id)
+      .order("created_at", { ascending: false }),
+    admin
+      .from("user_roles")
+      .select("user_id, role")
+      .eq("organization_id", organization.id)
+      .eq("scope", "ORGANIZATION")
+      .is("revoked_at", null),
+  ]);
+
+  const memberships = membershipResult.data ?? [];
+  const accounts = await Promise.all(
+    memberships.map(async (membership) => {
+      const { data } = await admin.auth.admin.getUserById(membership.user_id);
+      return [membership.user_id, data.user] as const;
+    })
+  );
+  const accountById = new Map(accounts);
+  const rolesByUserId = new Map<string, string[]>();
+  for (const role of roleResult.data ?? []) {
+    const assigned = rolesByUserId.get(role.user_id) ?? [];
+    assigned.push(role.role);
+    rolesByUserId.set(role.user_id, assigned);
+  }
+
+  const institutionUsers: InstitutionUser[] = memberships.map((membership) => {
+    const account = accountById.get(membership.user_id);
+    const metadataName = account?.user_metadata?.full_name;
+    return {
+      membershipId: membership.id,
+      userId: membership.user_id,
+      fullName: typeof metadataName === "string" ? metadataName : account?.email ?? "User unavailable",
+      email: account?.email ?? "—",
+      status: membership.status,
+      isPrimaryAdmin: membership.is_primary_admin,
+      joinedAt: membership.joined_at,
+      createdAt: membership.created_at,
+      roles: rolesByUserId.get(membership.user_id) ?? [],
+    };
+  });
+  const availableRoles = [...new Set((roleResult.data ?? []).map((role) => role.role))];
 
   return (
     <div className="space-y-8">
@@ -85,16 +131,14 @@ export default async function InstitutionUsersPage({
         </div>
       </div>
 
-      {organization.status === "ACTIVE" ? (
-        <InviteUserForm
-          organizationId={organization.id}
-          organizationName={organization.name}
-        />
-      ) : (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          This institution must be active before you can invite its administrator.
-        </div>
-      )}
+      <InstitutionUsersManager
+        organizationId={organization.id}
+        organizationName={organization.name}
+        organizationActive={organization.status === "ACTIVE"}
+        users={institutionUsers}
+        availableRoles={availableRoles}
+        loadError={membershipResult.error?.message ?? roleResult.error?.message ?? ""}
+      />
     </div>
   );
 }

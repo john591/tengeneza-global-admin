@@ -9,6 +9,7 @@ type InviteAdminInput = {
   organizationId: string;
   fullName: string;
   email: string;
+  role?: string;
 };
 
 type ActionResult = {
@@ -17,7 +18,7 @@ type ActionResult = {
   invitationId?: string;
 };
 
-export async function inviteOrganizationAdmin(
+export async function inviteOrganizationUser(
   input: InviteAdminInput
 ): Promise<ActionResult> {
   // 1. Verify the session
@@ -50,6 +51,7 @@ export async function inviteOrganizationAdmin(
   const organizationId = input.organizationId?.trim();
   const fullName = input.fullName?.trim();
   const email = input.email?.trim().toLowerCase();
+  const role = input.role?.trim().toUpperCase() || "ORG_ADMIN";
 
   const uuidRegex =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -61,7 +63,8 @@ export async function inviteOrganizationAdmin(
     fullName.length > 150 ||
     !email ||
     email.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    !/^[A-Z][A-Z0-9_]{1,49}$/.test(role)
   ) {
     return {
       success: false,
@@ -93,9 +96,9 @@ export async function inviteOrganizationAdmin(
     };
   }
 
-  // 5. Check for an existing active primary administrator
-  const { data: existingAdmin, error: existingAdminError } =
-    await admin
+  // ORG_ADMIN is the primary administrator role and must remain unique.
+  if (role === "ORG_ADMIN") {
+    const { data: existingAdmin, error: existingAdminError } = await admin
       .from("organization_members")
       .select("id")
       .eq("organization_id", organizationId)
@@ -104,18 +107,12 @@ export async function inviteOrganizationAdmin(
       .limit(1)
       .maybeSingle();
 
-  if (existingAdminError) {
-    return {
-      success: false,
-      message: "Could not verify the current administrator.",
-    };
-  }
-
-  if (existingAdmin) {
-    return {
-      success: false,
-      message: "This organization already has an active primary administrator.",
-    };
+    if (existingAdminError) {
+      return { success: false, message: "Could not verify the current administrator." };
+    }
+    if (existingAdmin) {
+      return { success: false, message: "This organization already has an active primary administrator." };
+    }
   }
 
   const corePlatformUrl =
@@ -134,7 +131,7 @@ export async function inviteOrganizationAdmin(
       .insert({
         organization_id: organizationId,
         email,
-        role: "ORG_ADMIN",
+        role,
         invited_by: user.id,
         status: "PENDING",
       })
@@ -256,7 +253,7 @@ export async function inviteOrganizationAdmin(
         from: resendFromEmail,
         to: [email],
         subject: `Invitation to join ${organization.name}`,
-        html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b"><h1>You're invited</h1><p>Hello ${escapeHtml(fullName)},</p><p>You have been invited to join <strong>${escapeHtml(organization.name)}</strong> as its primary administrator.</p><p><a href="${escapeHtml(inviteData.properties.action_link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#123B50;color:#fff;text-decoration:none;font-weight:600">Accept invitation</a></p><p>If you were not expecting this invitation, you can ignore this email.</p></div>`,
+        html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b"><h1>You're invited</h1><p>Hello ${escapeHtml(fullName)},</p><p>You have been invited to join <strong>${escapeHtml(organization.name)}</strong> with the role <strong>${escapeHtml(role)}</strong>.</p><p><a href="${escapeHtml(inviteData.properties.action_link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#123B50;color:#fff;text-decoration:none;font-weight:600">Accept invitation</a></p><p>If you were not expecting this invitation, you can ignore this email.</p></div>`,
       }),
     });
     emailSent = resendResponse.ok;
@@ -286,6 +283,98 @@ export async function inviteOrganizationAdmin(
     message: `Invitation sent to ${email}.`,
     invitationId: invitation.id,
   };
+}
+
+export async function inviteOrganizationAdmin(input: InviteAdminInput): Promise<ActionResult> {
+  return inviteOrganizationUser({ ...input, role: "ORG_ADMIN" });
+}
+
+type OrganizationMemberProfileInput = {
+  organizationId: string;
+  membershipId: string;
+  fullName: string;
+  email: string;
+};
+
+export async function updateOrganizationMemberProfile(
+  input: OrganizationMemberProfileInput
+): Promise<ActionResult> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { success: false, message: "Your session has expired. Please sign in again." };
+  const { data: isSuperuser, error: roleError } = await supabase.rpc("is_active_superuser");
+  if (roleError || isSuperuser !== true) return { success: false, message: "Access denied. Superuser permission is required." };
+
+  const organizationId = input.organizationId?.trim();
+  const membershipId = input.membershipId?.trim();
+  const fullName = input.fullName?.trim();
+  const email = input.email?.trim().toLowerCase();
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!organizationId || !uuidRegex.test(organizationId) || !membershipId || !uuidRegex.test(membershipId) ||
+      !fullName || fullName.length > 150 || !email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { success: false, message: "Enter a valid name and email address." };
+  }
+
+  const admin = createAdminClient();
+  const { data: membership, error: membershipError } = await admin
+    .from("organization_members")
+    .select("user_id")
+    .eq("id", membershipId)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (membershipError || !membership) return { success: false, message: "Organization member not found." };
+
+  const { data: existing, error: userError } = await admin.auth.admin.getUserById(membership.user_id);
+  if (userError || !existing.user) return { success: false, message: "The user account could not be found." };
+  const { error: updateError } = await admin.auth.admin.updateUserById(membership.user_id, {
+    email,
+    email_confirm: email === existing.user.email?.toLowerCase() ? Boolean(existing.user.email_confirmed_at) : false,
+    user_metadata: { ...(existing.user.user_metadata ?? {}), full_name: fullName },
+  });
+  if (updateError) return { success: false, message: updateError.message };
+
+  revalidatePath(`/dashboard/institutions/${organizationId}/users`);
+  revalidatePath("/dashboard/users");
+  return { success: true, message: "User details updated." };
+}
+
+export async function removeOrganizationMember(
+  organizationId: string,
+  membershipId: string
+): Promise<ActionResult> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { success: false, message: "Your session has expired. Please sign in again." };
+  const { data: isSuperuser, error: roleError } = await supabase.rpc("is_active_superuser");
+  if (roleError || isSuperuser !== true) return { success: false, message: "Access denied. Superuser permission is required." };
+
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuidRegex.test(organizationId) || !uuidRegex.test(membershipId)) return { success: false, message: "Select a valid organization member." };
+  const admin = createAdminClient();
+  const { data: membership, error: membershipError } = await admin
+    .from("organization_members")
+    .select("user_id")
+    .eq("id", membershipId)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (membershipError || !membership) return { success: false, message: "Organization member not found." };
+
+  const { error: revokeError } = await admin.from("user_roles")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("user_id", membership.user_id)
+    .eq("organization_id", organizationId)
+    .is("revoked_at", null);
+  if (revokeError) return { success: false, message: `Could not revoke organization roles: ${revokeError.message}` };
+
+  const { error: updateError } = await admin.from("organization_members")
+    .update({ status: "REMOVED", is_primary_admin: false })
+    .eq("id", membershipId)
+    .eq("organization_id", organizationId);
+  if (updateError) return { success: false, message: updateError.message };
+
+  revalidatePath(`/dashboard/institutions/${organizationId}/users`);
+  revalidatePath("/dashboard/users");
+  return { success: true, message: "User removed from this institution. Their account remains available to other institutions." };
 }
 
 export async function completeOrganizationInvitation(
@@ -347,7 +436,7 @@ export async function completeOrganizationInvitation(
 
   const { data: existingMembership, error: membershipLookupError } = await admin
     .from("organization_members")
-    .select("id")
+    .select("id, status")
     .eq("organization_id", invitation.organization_id)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -409,6 +498,20 @@ export async function completeOrganizationInvitation(
         await admin.from("organization_members").delete().eq("id", newMembershipId);
       }
       return { success: false, message: roleError.message };
+    }
+  }
+
+  if (existingMembership && existingMembership.status !== "ACTIVE") {
+    const { error: reactivateError } = await admin
+      .from("organization_members")
+      .update({
+        status: "ACTIVE",
+        is_primary_admin: invitation.role === "ORG_ADMIN",
+        joined_at: new Date().toISOString(),
+      })
+      .eq("id", existingMembership.id);
+    if (reactivateError) {
+      return { success: false, message: "The role was assigned, but the organization membership could not be reactivated." };
     }
   }
 
