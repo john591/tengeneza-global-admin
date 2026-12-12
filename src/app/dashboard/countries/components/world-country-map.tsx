@@ -263,7 +263,7 @@ export default function WorldCountryMap({
           <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#008F4C]" />Province with institution</span>
         </div>
       </div>
-      <div className="relative h-[420px] w-full sm:h-[520px]">
+      <div className="relative h-[600px] w-full">
         <div
           ref={containerRef}
           role="region"
