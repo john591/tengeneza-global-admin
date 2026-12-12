@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Eye, KeyRound, Mail, Pencil, Plus, ShieldCheck, Trash2, UserPlus, UsersRound, X } from "lucide-react";
+import { Eye, KeyRound, Mail, Pencil, Plus, Send, ShieldCheck, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import { useState, useTransition, type FormEvent, type ReactNode } from "react";
 import {
   assignOrganizationRoles,
@@ -9,7 +9,8 @@ import {
   deletePlatformUser,
   revokeOrganizationRole,
   setGlobalAdminStatus,
-  updateInvitationStatus,
+  deleteOrganizationInvitation,
+  resendOrganizationInvitation,
   updateOrganizationMemberStatus,
   updatePlatformUser,
 } from "../actions";
@@ -218,11 +219,21 @@ export default function UsersTable({
     });
   }
 
-  function runInvitationChange(invitation: InvitationRecord) {
-    const nextStatus = invitation.status === "PENDING" ? "FAILED" : "PENDING";
+  function runInvitationResend(invitation: InvitationRecord) {
     setMessage("");
     startTransition(async () => {
-      const result = await updateInvitationStatus(invitation.id, nextStatus);
+      const result = await resendOrganizationInvitation(invitation.id);
+      setMessage(result.message);
+      if (result.success) router.refresh();
+    });
+  }
+
+  function runInvitationDelete(invitation: InvitationRecord) {
+    if (invitation.status === "ACCEPTED") return;
+    if (!window.confirm(`Delete the invitation for ${invitation.email} to ${invitation.organizationName}?`)) return;
+    setMessage("");
+    startTransition(async () => {
+      const result = await deleteOrganizationInvitation(invitation.id);
       setMessage(result.message);
       if (result.success) router.refresh();
     });
@@ -391,9 +402,9 @@ export default function UsersTable({
           {message && <ActionMessage message={message} />}
           {invitations.length === 0 ? <p className="rounded-lg bg-slate-50 p-5 text-sm text-slate-500">No organization invitations found.</p> : (
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Email</th><th className="px-4 py-3">Organization</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th><th className="px-4 py-3">Action</th></tr></thead>
-                <tbody className="divide-y divide-slate-100">{invitations.map((invitation) => <tr key={invitation.id}><td className="px-4 py-3">{invitation.email}</td><td className="px-4 py-3">{invitation.organizationName}</td><td className="px-4 py-3">{invitation.role}</td><td className="px-4 py-3">{invitation.status}</td><td className="px-4 py-3">{formatDate(invitation.createdAt)}</td><td className="px-4 py-3"><button type="button" disabled={pending || invitation.status === "ACCEPTED"} onClick={() => runInvitationChange(invitation)} className="cursor-pointer rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-500 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-50">{invitation.status === "PENDING" ? "Mark failed" : invitation.status === "FAILED" ? "Reopen" : "Accepted"}</button></td></tr>)}</tbody>
+              <table className="w-full min-w-[850px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Email</th><th className="px-4 py-3">Organization</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th><th className="px-4 py-3">Actions</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">{invitations.map((invitation) => <tr key={invitation.id}><td className="px-4 py-3">{invitation.email}</td><td className="px-4 py-3">{invitation.organizationName}</td><td className="px-4 py-3">{invitation.role}</td><td className="px-4 py-3">{invitation.status}</td><td className="px-4 py-3">{formatDate(invitation.createdAt)}</td><td className="px-4 py-3"><div className="flex items-center gap-2">{invitation.status === "ACCEPTED" ? <span className="text-xs text-slate-500">Accepted</span> : <><button type="button" disabled={pending} onClick={() => runInvitationResend(invitation)} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-teal-200 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:cursor-wait disabled:opacity-50"><Send size={13} /> Resend</button><button type="button" disabled={pending} onClick={() => runInvitationDelete(invitation)} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50"><Trash2 size={13} /> Delete</button></>}</div></td></tr>)}</tbody>
               </table>
             </div>
           )}

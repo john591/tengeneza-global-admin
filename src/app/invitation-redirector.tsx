@@ -13,25 +13,30 @@ export default function InvitationRedirector() {
 
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.slice(1));
-    if (fragment.get("type") !== "invite") {
+    const linkType = fragment.get("type");
+    if (linkType !== "invite" && linkType !== "magiclink") {
       router.replace("/login");
       return;
     }
 
     setStatus("invitation");
     const supabase = createClient();
+    const query = new URLSearchParams(window.location.search);
+    const invitationId = query.get("invitation");
+    const linkedOrganizationId = query.get("organizationId");
 
     let redirected = false;
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      const organizationId = session?.user.user_metadata?.organization_id;
+      const metadataOrganizationId = session?.user.user_metadata?.organization_id;
+      const organizationId = linkedOrganizationId ?? metadataOrganizationId;
       if (redirected || typeof organizationId !== "string") return;
 
       redirected = true;
-      router.replace(
-        `/accept-invitation?organizationId=${encodeURIComponent(organizationId)}`
-      );
+      const params = new URLSearchParams({ organizationId });
+      if (invitationId) params.set("invitation", invitationId);
+      router.replace(`/accept-invitation?${params.toString()}`);
     });
 
     return () => subscription.unsubscribe();

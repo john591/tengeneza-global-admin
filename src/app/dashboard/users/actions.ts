@@ -300,6 +300,137 @@ export async function updateInvitationStatus(
   return { success: true, message: `Invitation status set to ${status}.` };
 }
 
+export async function deleteOrganizationInvitation(invitationId: string): Promise<UserActionResult> {
+  const authorization = await authorizeSuperuser();
+  if (authorization.error) return { success: false, message: authorization.error };
+  if (!validUserId(invitationId)) return { success: false, message: "Select a valid invitation." };
+
+  const admin = createAdminClient();
+  const { data: invitation, error: lookupError } = await admin
+    .from("organization_invitations")
+    .select("id, status")
+    .eq("id", invitationId)
+    .maybeSingle();
+  if (lookupError || !invitation) return { success: false, message: "Invitation not found." };
+  if (invitation.status === "ACCEPTED") return { success: false, message: "Accepted invitations cannot be deleted." };
+
+  const { data: deletedInvitation, error } = await admin.from("organization_invitations")
+    .delete()
+    .eq("id", invitationId)
+    .neq("status", "ACCEPTED")
+    .select("id")
+    .maybeSingle();
+  if (error) return { success: false, message: error.message };
+  if (!deletedInvitation) return { success: false, message: "This invitation has already been accepted or deleted." };
+  revalidatePath("/dashboard/users");
+  return { success: true, message: "Invitation deleted." };
+}
+
+export async function resendOrganizationInvitation(invitationId: string): Promise<UserActionResult> {
+  const authorization = await authorizeSuperuser();
+  if (authorization.error) return { success: false, message: authorization.error };
+  if (!validUserId(invitationId)) return { success: false, message: "Select a valid invitation." };
+
+  const resendApiKey = process.env.RESEND_API_KEY;
+  const resendFromEmail = process.env.RESEND_FROM_EMAIL;
+  if (!resendApiKey || !resendFromEmail) return { success: false, message: "Resend email is not configured on the server." };
+
+  const admin = createAdminClient();
+  const { data: invitation, error: invitationError } = await admin
+    .from("organization_invitations")
+    .select("id, organization_id, email, role, status, auth_user_id")
+    .eq("id", invitationId)
+    .maybeSingle();
+  if (invitationError || !invitation) return { success: false, message: "Invitation not found." };
+  if (invitation.status === "ACCEPTED") return { success: false, message: "Accepted invitations cannot be resent." };
+  if (invitation.status !== "PENDING" && invitation.status !== "FAILED") {
+    return { success: false, message: "Only pending or failed invitations can be resent." };
+  }
+
+  const { data: organization, error: organizationError } = await admin
+    .from("organizations")
+    .select("id, name, status")
+    .eq("id", invitation.organization_id)
+    .maybeSingle();
+  if (organizationError || !organization) return { success: false, message: "The invitation's institution could not be found." };
+  if (organization.status !== "ACTIVE") return { success: false, message: "Activate the institution before resending its invitation." };
+
+  const corePlatformUrl = process.env.CORE_PLATFORM_URL?.trim() || "https://core-platform.tengeneza.app";
+  let redirectUrl: URL;
+  try {
+    redirectUrl = new URL("/accept-invitation", corePlatformUrl);
+    const isLocalHttp = redirectUrl.protocol === "http:" && ["localhost", "127.0.0.1"].includes(redirectUrl.hostname);
+    if (redirectUrl.protocol !== "https:" && !isLocalHttp) throw new Error("Core Platform URL must use HTTPS.");
+  } catch {
+    return { success: false, message: "The Core Platform URL is invalid." };
+  }
+  redirectUrl.searchParams.set("invitation", invitation.id);
+  redirectUrl.searchParams.set("organizationId", organization.id);
+
+  const { data: existingAccount } = invitation.auth_user_id
+    ? await admin.auth.admin.getUserById(invitation.auth_user_id)
+    : { data: { user: null } };
+  const accountName = existingAccount?.user?.user_metadata?.full_name;
+  const fullName = typeof accountName === "string" ? accountName : invitation.email;
+  const linkOptions = {
+    data: {
+      full_name: fullName,
+      organization_id: organization.id,
+      organization_name: organization.name,
+    },
+    redirectTo: redirectUrl.toString(),
+  };
+
+  // Retry an invite link first. If Supabase already has this email registered,
+  // create a magic link to the same invitation acceptance route instead.
+  let generated = await admin.auth.admin.generateLink({ type: "invite", email: invitation.email, options: linkOptions });
+  if (generated.error) {
+    generated = await admin.auth.admin.generateLink({
+      type: "magiclink",
+      email: invitation.email,
+      options: { redirectTo: redirectUrl.toString() },
+    });
+  }
+  if (generated.error || !generated.data.user || !generated.data.properties.action_link) {
+    return { success: false, message: generated.error?.message ?? "Could not generate a fresh invitation link." };
+  }
+
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character] ?? character);
+  let resendResponse: Response;
+  try {
+    resendResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${resendApiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: resendFromEmail,
+        to: [invitation.email],
+        subject: `Invitation to join ${organization.name}`,
+        html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b"><h1>Your invitation is ready</h1><p>Hello ${escapeHtml(fullName)},</p><p>You have been invited to join <strong>${escapeHtml(organization.name)}</strong> with the role <strong>${escapeHtml(invitation.role)}</strong>.</p><p><a href="${escapeHtml(generated.data.properties.action_link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#123B50;color:#fff;text-decoration:none;font-weight:600">Accept invitation</a></p><p>If you were not expecting this invitation, you can ignore this email.</p></div>`,
+      }),
+    });
+  } catch {
+    return { success: false, message: "Resend could not send the invitation email." };
+  }
+  if (!resendResponse.ok) {
+    return { success: false, message: "Resend could not send the invitation email." };
+  }
+
+  const { data: updatedInvitation, error: updateError } = await admin.from("organization_invitations")
+    .update({ status: "PENDING", auth_user_id: generated.data.user.id, updated_at: new Date().toISOString() })
+    .eq("id", invitation.id)
+    .neq("status", "ACCEPTED")
+    .select("id")
+    .maybeSingle();
+  if (updateError) return { success: false, message: "The invitation email was sent, but its record could not be updated." };
+  if (!updatedInvitation) return { success: false, message: "The email was sent, but this invitation is no longer available to update." };
+
+  revalidatePath("/dashboard/users");
+  revalidatePath(`/dashboard/institutions/${organization.id}/users`);
+  return { success: true, message: `Invitation resent to ${invitation.email}.` };
+}
+
 export async function updateOrganizationMemberStatus(
   membershipId: string,
   status: "ACTIVE" | "SUSPENDED" | "REMOVED"
