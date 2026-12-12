@@ -372,6 +372,7 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
   );
 
   let mapFeatures: { code: string; name: string; geometry: GeoBoundaryFeature["geometry"] }[] = [];
+  let subdivisionMapFeatures: { code: string; name: string; geometry: GeoBoundaryFeature["geometry"] }[] = [];
   let mapLevel = 1;
   let mapUnavailable = false;
   let mapPreviewUrl: string | null = null;
@@ -397,6 +398,29 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
           .filter((feature) => feature.name && feature.geometry?.coordinates);
       } else {
         mapUnavailable = true;
+      }
+
+      // Provinces are drawn from ADM1; draw the commune/subdivision borders
+      // from the country's imported administrative level on top of them.
+      if (country.subdivision_level > 1) {
+        const subdivisionBoundaries = await fetchBoundaryLevel(
+          country.iso3.trim(),
+          country.subdivision_level
+        );
+        if (subdivisionBoundaries) {
+          subdivisionMapFeatures = subdivisionBoundaries.features
+            .map((feature, index) => ({
+              code: getFeatureCode(
+                feature,
+                country.iso3!.trim(),
+                subdivisionBoundaries.level,
+                index
+              ),
+              name: getFeatureName(feature),
+              geometry: simplifyGeometryForMap(feature.geometry),
+            }))
+            .filter((feature) => feature.name && feature.geometry?.coordinates);
+        }
       }
     } catch {
       mapUnavailable = true;
@@ -437,6 +461,7 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
         : "—",
     })),
     mapFeatures,
+    subdivisionMapFeatures,
     mapLevel,
     mapUnavailable,
     mapPreviewUrl,

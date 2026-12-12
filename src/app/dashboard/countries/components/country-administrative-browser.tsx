@@ -68,6 +68,7 @@ export default function CountryAdministrativeBrowser({
   const [institutionsError, setInstitutionsError] = useState("");
   const [institutions, setInstitutions] = useState<Institution[]>([]);
   const [mapFeatures, setMapFeatures] = useState<MapArea[]>([]);
+  const [subdivisionMapFeatures, setSubdivisionMapFeatures] = useState<MapArea[]>([]);
   const [institutionProvinceCodes, setInstitutionProvinceCodes] = useState<string[]>([]);
   const [institutionProvinceNames, setInstitutionProvinceNames] = useState<string[]>([]);
   const [mapUnavailable, setMapUnavailable] = useState(false);
@@ -112,6 +113,7 @@ export default function CountryAdministrativeBrowser({
         setProvinces([]);
         setSubdivisions([]);
         setMapFeatures([]);
+        setSubdivisionMapFeatures([]);
         setInstitutionProvinceCodes([]);
         setInstitutionProvinceNames([]);
         return;
@@ -127,6 +129,7 @@ export default function CountryAdministrativeBrowser({
           setProvinces([]);
           setSubdivisions([]);
           setMapFeatures([]);
+          setSubdivisionMapFeatures([]);
           setInstitutionProvinceCodes([]);
           setInstitutionProvinceNames([]);
           return;
@@ -134,6 +137,7 @@ export default function CountryAdministrativeBrowser({
         setProvinces(result.provinces);
         setSubdivisions(result.subdivisions);
         setMapFeatures(result.mapFeatures);
+        setSubdivisionMapFeatures(result.subdivisionMapFeatures);
         setInstitutionProvinceCodes(result.institutionProvinceCodes);
         setInstitutionProvinceNames(result.institutionProvinceNames);
         setMapUnavailable(result.mapUnavailable);
@@ -143,6 +147,7 @@ export default function CountryAdministrativeBrowser({
         setProvinces([]);
         setSubdivisions([]);
         setMapFeatures([]);
+        setSubdivisionMapFeatures([]);
         setInstitutionProvinceCodes([]);
         setInstitutionProvinceNames([]);
         setMapUnavailable(true);
@@ -197,6 +202,7 @@ export default function CountryAdministrativeBrowser({
               countryLatitude={selectedCountry.latitude}
               countryLongitude={selectedCountry.longitude}
               features={mapFeatures}
+              subdivisionFeatures={subdivisionMapFeatures}
               institutionProvinceCodes={institutionProvinceCodes}
               institutionProvinceNames={institutionProvinceNames}
             />

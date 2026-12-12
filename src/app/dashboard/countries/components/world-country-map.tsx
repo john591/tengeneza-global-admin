@@ -53,6 +53,7 @@ export default function WorldCountryMap({
   countryLatitude,
   countryLongitude,
   features,
+  subdivisionFeatures,
   institutionProvinceCodes,
   institutionProvinceNames,
 }: {
@@ -61,6 +62,7 @@ export default function WorldCountryMap({
   countryLatitude: number | null;
   countryLongitude: number | null;
   features: MapArea[];
+  subdivisionFeatures: MapArea[];
   institutionProvinceCodes: string[];
   institutionProvinceNames: string[];
 }) {
@@ -93,6 +95,19 @@ export default function WorldCountryMap({
       }];
     }),
   }), [features, institutionCodes, institutionNames]);
+  const subdivisionDivisions = useMemo(() => ({
+    type: "FeatureCollection" as const,
+    features: subdivisionFeatures.flatMap((feature) => {
+      const geometry = normalizeGeometry(feature.geometry);
+      if (!geometry) return [];
+      return [{
+        type: "Feature" as const,
+        id: feature.code,
+        properties: { name: feature.name },
+        geometry,
+      }];
+    }),
+  }), [subdivisionFeatures]);
 
   useEffect(() => {
     if (!accessToken || !containerRef.current) return;
@@ -231,11 +246,33 @@ export default function WorldCountryMap({
           ["==", ["get", "disputed"], "false"],
         ]);
       }
+      const subdivisionSource = map.getSource("selected-country-subdivisions") as GeoJSONSource | undefined;
+      if (subdivisionSource) {
+        subdivisionSource.setData(subdivisionDivisions as never);
+      } else {
+        map.addSource("selected-country-subdivisions", {
+          type: "geojson",
+          data: subdivisionDivisions as never,
+        });
+      }
+      if (!map.getLayer("selected-country-subdivision-borders")) {
+        map.addLayer({
+          id: "selected-country-subdivision-borders",
+          type: "line",
+          source: "selected-country-subdivisions",
+          slot: "top",
+          paint: {
+            "line-color": "#145B3C",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 0, 0.45, 4, 1.1, 8, 1.6],
+            "line-opacity": 0.88,
+          },
+        });
+      }
       map.setCenter([countryLongitude ?? 0, countryLatitude ?? 20]);
     } catch (layerError) {
       setError(layerError instanceof Error ? layerError.message : "Could not draw world countries.");
     }
-  }, [map, countryCodeNormalized, countryLatitude, countryLongitude, divisions]);
+  }, [map, countryCodeNormalized, countryLatitude, countryLongitude, divisions, subdivisionDivisions]);
 
   if (!accessToken) {
     return (
@@ -261,6 +298,7 @@ export default function WorldCountryMap({
           <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#E8EEEC] ring-1 ring-slate-300" />Other countries</span>
           <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#B9E8CC] ring-1 ring-emerald-700" />Selected country</span>
           <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#008F4C]" />Province with institution</span>
+          <span className="inline-flex items-center gap-2"><span className="h-0.5 w-4 bg-[#145B3C]" />Communes / subdivisions</span>
         </div>
       </div>
       <div className="relative h-[600px] w-full">
