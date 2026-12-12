@@ -3,7 +3,7 @@ import { connection } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import UsersTable, { type PlatformUser } from "./components/users-table";
+import UsersTable, { type InvitationRecord, type OrganizationOption, type PlatformUser, type RoleAssignment, type GlobalAdminRecord } from "./components/users-table";
 
 export default async function UsersPage() {
   await connection();
@@ -26,51 +26,82 @@ export default async function UsersPage() {
     page: 1,
     perPage: 100,
   });
+  const authUsers = data?.users ?? [];
+  const [roleResult, globalAdminResult, invitationResult, organizationResult] = await Promise.all([
+    admin.from("user_roles").select("id, user_id, scope, role, organization_id, created_at, revoked_at").order("created_at", { ascending: false }),
+    admin.from("global_admins").select("user_id, status, created_at"),
+    admin.from("organization_invitations").select("id, organization_id, email, role, status, auth_user_id, created_at, updated_at").order("created_at", { ascending: false }),
+    admin.from("organizations").select("id, name, status").order("name"),
+  ]);
+  const organizationNameById = new Map((organizationResult.data ?? []).map((organization) => [organization.id, organization.name]));
+  const accountById = new Map(authUsers.map((account) => [account.id, account]));
+  const roles: RoleAssignment[] = (roleResult.data ?? []).map((assignment) => {
+    const account = accountById.get(assignment.user_id);
+    const name = account?.user_metadata?.full_name;
+    return {
+      id: assignment.id,
+      userId: assignment.user_id,
+      userName: typeof name === "string" ? name : account?.email ?? assignment.user_id,
+      userEmail: account?.email ?? "—",
+      scope: assignment.scope,
+      role: assignment.role,
+      organizationId: assignment.organization_id,
+      organizationName: assignment.organization_id ? organizationNameById.get(assignment.organization_id) ?? "Organization unavailable" : "—",
+      createdAt: assignment.created_at,
+      revokedAt: assignment.revoked_at,
+    };
+  });
+  const globalAdmins: GlobalAdminRecord[] = (globalAdminResult.data ?? []).map((record) => {
+    const account = accountById.get(record.user_id);
+    const name = account?.user_metadata?.full_name;
+    return {
+      userId: record.user_id,
+      userName: typeof name === "string" ? name : account?.email ?? record.user_id,
+      email: account?.email ?? "—",
+      status: record.status,
+      createdAt: record.created_at,
+    };
+  });
+  const invitations: InvitationRecord[] = (invitationResult.data ?? []).map((invitation) => ({
+    id: invitation.id,
+    email: invitation.email,
+    role: invitation.role,
+    status: invitation.status,
+    organizationId: invitation.organization_id,
+    organizationName: organizationNameById.get(invitation.organization_id) ?? "Organization unavailable",
+    createdAt: invitation.created_at,
+    updatedAt: invitation.updated_at,
+  }));
+  const organizations: OrganizationOption[] = (organizationResult.data ?? []).map((organization) => ({
+    id: organization.id,
+    name: organization.name,
+    status: organization.status,
+  }));
 
   return (
-    <section className="mx-auto max-w-7xl space-y-6">
-      <div>
-        <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
-        <h1 className="mt-2 text-2xl font-bold text-slate-900">User Management</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          View accounts, update user details, and manage platform access.
-        </p>
-      </div>
-
-      {error ? (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
-          Unable to load users: {error.message}
-        </div>
-      ) : data.users.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <h2 className="font-semibold text-slate-800">No users to display</h2>
-          <p className="mt-2 text-sm text-slate-500">Platform accounts will appear here.</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <UsersTable
-            users={data.users.map((platformUser): PlatformUser => {
-              const fullName = platformUser.user_metadata?.full_name;
-              const organizationName = platformUser.user_metadata?.organization_name;
-              return {
-                id: platformUser.id,
-                fullName: typeof fullName === "string" ? fullName : "",
-                email: platformUser.email ?? "",
-                createdAt: platformUser.created_at,
-                lastSignInAt: platformUser.last_sign_in_at ?? null,
-                emailConfirmedAt: platformUser.email_confirmed_at ?? null,
-                organizationName: typeof organizationName === "string" ? organizationName : null,
-              };
-            })}
-            currentUserId={currentUser.id}
-          />
-          {data.users.length === 100 && (
-            <p className="px-1 py-2 text-xs text-slate-500">
-              Showing the first 100 accounts.
-            </p>
-          )}
-        </div>
-      )}
-    </section>
+    <UsersTable
+      users={authUsers.map((platformUser): PlatformUser => {
+        const fullName = platformUser.user_metadata?.full_name;
+        const organizationName = platformUser.user_metadata?.organization_name;
+        return {
+          id: platformUser.id,
+          fullName: typeof fullName === "string" ? fullName : "",
+          email: platformUser.email ?? "",
+          createdAt: platformUser.created_at,
+          lastSignInAt: platformUser.last_sign_in_at ?? null,
+          emailConfirmedAt: platformUser.email_confirmed_at ?? null,
+          organizationName: typeof organizationName === "string" ? organizationName : null,
+          roles: roles.filter((role) => role.userId === platformUser.id && !role.revokedAt),
+          globalAdmin: globalAdmins.find((record) => record.userId === platformUser.id) ?? null,
+        };
+      })}
+      currentUserId={currentUser.id}
+      invitations={invitations}
+      roles={roles}
+      globalAdmins={globalAdmins}
+      organizations={organizations}
+      loadError={error?.message ?? roleResult.error?.message ?? globalAdminResult.error?.message ?? invitationResult.error?.message ?? organizationResult.error?.message ?? ""}
+      hasMoreUsers={authUsers.length === 100}
+    />
   );
 }
