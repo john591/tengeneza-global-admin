@@ -16,6 +16,9 @@ import {
   ShieldCheck,
   Settings,
   Database,
+  TerminalSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Bell,
   LogOut,
   Menu,
@@ -23,9 +26,10 @@ import {
   ChevronDown,
   UserRound,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
 
-const navigation = [
+const navigation: { name: string; href: string; icon: LucideIcon; nested?: boolean }[] = [
   { name: "Overview", href: "/dashboard", icon: LayoutDashboard },
   { name: "Institutions", href: "/dashboard/institutions", icon: Building2 },
   { name: "Users", href: "/dashboard/users", icon: Users },
@@ -33,6 +37,7 @@ const navigation = [
   { name: "Licenses", href: "/dashboard/licenses", icon: Ticket },
   { name: "Countries", href: "/dashboard/countries", icon: Globe2 },
   { name: "Data Model", href: "/dashboard/data-model", icon: Database },
+  { name: "SQL Editor", href: "/dashboard/data-model/sql-editor", icon: TerminalSquare, nested: true },
   { name: "Analytics", href: "/dashboard/analytics", icon: ChartNoAxesCombined },
   { name: "Audit logs", href: "/dashboard/audit-logs", icon: ShieldCheck },
   { name: "Settings", href: "/dashboard/settings", icon: Settings },
@@ -48,6 +53,7 @@ export default function DashboardShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -65,10 +71,10 @@ export default function DashboardShell({
     router.refresh();
   }
 
-  const sidebar = (
+  const renderSidebar = (compact: boolean) => (
     <aside className="flex h-full flex-col bg-[#10283A] text-white">
-      <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
-        <Link href="/dashboard" className="flex items-center gap-3">
+      <div className={`flex h-20 items-center border-b border-white/10 ${compact ? "justify-center px-2" : "justify-between px-6"}`}>
+        <Link href="/dashboard" className={`flex items-center gap-3 ${compact ? "justify-center" : ""}`} title="Tengeneza Global Admin">
           <Image
             src="/tengeneza-logo-round.svg"
             alt="Tengeneza"
@@ -77,33 +83,44 @@ export default function DashboardShell({
             className="h-12 w-12 rounded-full"
             priority
           />
-          <div>
+          {!compact && <div>
             <p className="text-xl font-bold tracking-wide">TENGENEZA</p>
             <p className="text-[10px] tracking-[0.22em] text-teal-300">
               GLOBAL ADMIN
             </p>
-          </div>
+          </div>}
         </Link>
 
         <button
-          onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-2 hover:bg-white/10 lg:hidden"
-          aria-label="Close menu"
+          onClick={() => compact ? setSidebarCollapsed(false) : setMobileOpen(false)}
+          className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+          aria-label={compact ? "Expand main menu" : "Close menu"}
+          title={compact ? "Expand main menu" : "Close menu"}
         >
-          <X size={21} />
+          {compact ? <PanelLeftOpen size={19} /> : <X size={21} className="lg:hidden" />}
         </button>
+
+        {!compact && <button
+          onClick={() => setSidebarCollapsed(true)}
+          className="hidden rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white lg:block"
+          aria-label="Collapse main menu"
+          title="Collapse main menu"
+        >
+          <PanelLeftClose size={19} />
+        </button>}
+
       </div>
 
-      <div className="px-5 pb-2 pt-7 text-xs font-semibold uppercase tracking-widest text-slate-400">
+      {!compact && <div className="px-5 pb-2 pt-7 text-xs font-semibold uppercase tracking-widest text-slate-400">
         Main menu
-      </div>
+      </div>}
 
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-2">
+      <nav className={`flex-1 space-y-1 overflow-y-auto py-2 ${compact ? "px-2" : "px-3"}`}>
         {navigation.map((item) => {
-          const active =
-            pathname === item.href ||
-            (item.href !== "/dashboard" &&
-              pathname.startsWith(item.href + "/"));
+          const active = item.href === "/dashboard/data-model"
+            ? pathname === item.href
+            : pathname === item.href ||
+              (item.href !== "/dashboard" && pathname.startsWith(item.href + "/"));
 
           const Icon = item.icon;
 
@@ -112,20 +129,21 @@ export default function DashboardShell({
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
+            title={compact ? item.name : undefined}
+            className={`flex items-center gap-3 rounded-xl ${item.nested && !compact ? "ml-4 !w-[calc(100%-1rem)]" : ""} ${compact ? "justify-center px-3" : "px-4"} py-3 text-sm font-medium transition ${
                 active
                   ? "bg-teal-500 text-white shadow-lg shadow-teal-950/20"
                   : "text-slate-300 hover:bg-white/10 hover:text-white"
               }`}
             >
               <Icon size={19} />
-              {item.name}
+              {!compact && item.name}
             </Link>
           );
         })}
       </nav>
 
-      <div className="border-t border-white/10 p-4">
+      {!compact && <div className="border-t border-white/10 p-4">
         <div className="mb-3 rounded-xl bg-white/5 p-3">
           <p className="text-xs font-semibold text-teal-300">
             GLOBAL ADMINISTRATION
@@ -135,14 +153,14 @@ export default function DashboardShell({
           </p>
         </div>
 
-      </div>
+      </div>}
     </aside>
   );
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className="fixed inset-y-0 left-0 z-40 hidden w-[270px] lg:block">
-        {sidebar}
+      <div className={`fixed inset-y-0 left-0 z-40 hidden transition-[width] duration-200 lg:block ${sidebarCollapsed ? "w-[76px]" : "w-[270px]"}`}>
+        {renderSidebar(sidebarCollapsed)}
       </div>
 
       {mobileOpen && (
@@ -152,11 +170,11 @@ export default function DashboardShell({
             onClick={() => setMobileOpen(false)}
             aria-label="Close navigation overlay"
           />
-          <div className="relative h-full w-[280px]">{sidebar}</div>
+          <div className="relative h-full w-[280px]">{renderSidebar(false)}</div>
         </div>
       )}
 
-      <div className="lg:pl-[270px]">
+      <div className={`transition-[padding] duration-200 ${sidebarCollapsed ? "lg:pl-[76px]" : "lg:pl-[270px]"}`}>
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/95 px-5 backdrop-blur md:px-8">
           <div className="flex items-center gap-3">
             <button
