@@ -209,14 +209,31 @@ export default function MapboxInstitutionMap({
     if (!map || !ready) return;
     const currentMap = map;
     let cancelled = false;
+    let markersAdded = false;
     const markers: { remove: () => void }[] = [];
+    const normalizedInstitutions = institutions.map((institution) => ({
+      ...institution,
+      latitude: Number(institution.latitude),
+      longitude: Number(institution.longitude),
+    }));
+    const validInstitutions = normalizedInstitutions.filter((institution) =>
+      Number.isFinite(institution.latitude) &&
+      Number.isFinite(institution.longitude) &&
+      institution.latitude >= -90 && institution.latitude <= 90 &&
+      institution.longitude >= -180 && institution.longitude <= 180
+    );
+    const invalidCount = institutions.length - validInstitutions.length;
 
     async function updateMarkers() {
+      if (cancelled || markersAdded) return;
       try {
         const mapboxgl = await import("mapbox-gl/esm");
-        if (cancelled) return;
+        if (cancelled || !currentMap.isStyleLoaded() || !currentMap.getContainer().isConnected) return;
+        markersAdded = true;
         const bounds = new mapboxgl.LngLatBounds();
-        for (const institution of institutions) {
+        const failedMarkers: string[] = [];
+        for (const institution of validInstitutions) {
+          try {
             const element = document.createElement("button");
             element.type = "button";
             element.setAttribute(
@@ -261,22 +278,39 @@ export default function MapboxInstitutionMap({
               .addTo(currentMap);
             markers.push(marker);
             bounds.extend([institution.longitude, institution.latitude]);
+          } catch (markerError) {
+            const reason = markerError instanceof Error ? markerError.message : String(markerError);
+            failedMarkers.push(`${institution.name}: ${reason}`);
+          }
         }
 
-        if (institutions.length === 1) {
-          currentMap.setCenter([institutions[0].longitude, institutions[0].latitude]);
+        if (validInstitutions.length === 1 && markers.length === 1) {
+          currentMap.setCenter([validInstitutions[0].longitude, validInstitutions[0].latitude]);
           currentMap.setZoom(5);
-        } else if (institutions.length > 1) {
+        } else if (markers.length > 1) {
           currentMap.fitBounds(bounds, { padding: 64, maxZoom: 6, duration: 0 });
         }
-      } catch {
-        if (!cancelled) setError("Institution locations could not be added to the map.");
+
+        if (failedMarkers.length) {
+          setError(`Could not place ${failedMarkers.length} institution marker(s). ${failedMarkers[0]}`);
+        } else if (invalidCount > 0) {
+          setError(`Skipped ${invalidCount} institution(s) with invalid coordinates. Latitude must be between -90 and 90 and longitude between -180 and 180.`);
+        } else {
+          setError("");
+        }
+      } catch (markerError) {
+        if (!cancelled) {
+          const reason = markerError instanceof Error ? markerError.message : String(markerError);
+          setError(`Mapbox could not create institution markers: ${reason}`);
+        }
       }
     }
 
+    currentMap.on("style.load", updateMarkers);
     void updateMarkers();
     return () => {
       cancelled = true;
+      currentMap.off("style.load", updateMarkers);
       markers.forEach((marker) => marker.remove());
     };
   }, [institutions, map, ready]);
