@@ -4,6 +4,8 @@ import { createOrganization } from "../actions";
 import Link from "next/link";
 
 import { useState } from "react";
+import ProvinceMultiSelect from "./province-multi-select";
+import CommuneMultiSelect from "./commune-multi-select";
 
 type CountryOption = {
   code: string;
@@ -20,6 +22,10 @@ export default function OrganizationForm({
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [countryCode, setCountryCode] = useState(countries[0]?.code.trim() ?? "");
+  const [provinceIds, setProvinceIds] = useState<number[]>([]);
+  const [communeIds, setCommuneIds] = useState<number[]>([]);
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const selectedCountry = countries.find(
@@ -46,6 +52,10 @@ export default function OrganizationForm({
         name,
         slug,
         countryCode,
+        provinceIds,
+        communeIds,
+        latitude: latitude === "" ? null : Number(latitude),
+        longitude: longitude === "" ? null : Number(longitude),
       });
 
       if (!result.success) {
@@ -59,6 +69,8 @@ export default function OrganizationForm({
 
       setName("");
       setSlug("");
+      setLatitude("");
+      setLongitude("");
     } catch {
       setMessage("Error: The organization could not be saved.");
     } finally {
@@ -146,7 +158,11 @@ export default function OrganizationForm({
               <select
                 required
                 value={countryCode}
-                onChange={(event) => setCountryCode(event.target.value)}
+                onChange={(event) => {
+                  setCountryCode(event.target.value);
+                  setProvinceIds([]);
+                  setCommuneIds([]);
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-teal-600"
               >
                 <option value="">Select a country</option>
@@ -157,6 +173,57 @@ export default function OrganizationForm({
                 ))}
               </select>
             </div>
+
+            <div className="md:col-span-2">
+              <ProvinceMultiSelect
+                countryCode={countryCode}
+                value={provinceIds}
+                onChange={(ids) => {
+                  setProvinceIds(ids);
+                  setCommuneIds([]);
+                }}
+              />
+            </div>
+            <div className="md:col-span-2">
+              <CommuneMultiSelect
+                countryCode={countryCode}
+                provinceIds={provinceIds}
+                value={communeIds}
+                onChange={setCommuneIds}
+              />
+            </div>
+
+            <label className="text-sm font-medium text-slate-700">
+              Latitude *
+              <input
+                required
+                type="number"
+                min="-90"
+                max="90"
+                step="any"
+                value={latitude}
+                onChange={(event) => setLatitude(event.target.value)}
+                placeholder="e.g. -4.325"
+                className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+              />
+            </label>
+            <label className="text-sm font-medium text-slate-700">
+              Longitude *
+              <input
+                required
+                type="number"
+                min="-180"
+                max="180"
+                step="any"
+                value={longitude}
+                onChange={(event) => setLongitude(event.target.value)}
+                placeholder="e.g. 15.307"
+                className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+              />
+            </label>
+            <p className="text-xs text-slate-500 md:col-span-2">
+              Enter decimal coordinates for the institution&apos;s location. Latitude ranges from -90 to 90; longitude ranges from -180 to 180. The map will place a marker at this point.
+            </p>
 
             <div>
               <label className="mb-2 block text-sm font-medium text-slate-700">
@@ -211,7 +278,7 @@ export default function OrganizationForm({
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || provinceIds.length === 0}
             aria-busy={saving}
             className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"
           >

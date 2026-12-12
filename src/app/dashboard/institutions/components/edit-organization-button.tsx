@@ -1,8 +1,15 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Pencil, X } from "lucide-react";
-import { updateOrganization } from "../actions";
+import {
+  getOrganizationCommuneIds,
+  getOrganizationProvinceIds,
+  updateOrganization,
+} from "../actions";
+import ProvinceMultiSelect from "./province-multi-select";
+import CommuneMultiSelect from "./commune-multi-select";
 
 type Organization = {
   id: string;
@@ -12,6 +19,8 @@ type Organization = {
   timezone: string;
   currency: string;
   status: string;
+  latitude: number | null;
+  longitude: number | null;
 };
 
 type CountryOption = {
@@ -28,6 +37,7 @@ export default function EditOrganizationButton({
   organization: Organization;
   countries: CountryOption[];
 }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -35,6 +45,11 @@ export default function EditOrganizationButton({
   const [slug, setSlug] = useState(organization.slug);
   const [countryCode, setCountryCode] = useState(organization.country_code.trim());
   const [status, setStatus] = useState(organization.status.toUpperCase());
+  const [latitude, setLatitude] = useState(organization.latitude?.toString() ?? "");
+  const [longitude, setLongitude] = useState(organization.longitude?.toString() ?? "");
+  const [provinceIds, setProvinceIds] = useState<number[]>([]);
+  const [communeIds, setCommuneIds] = useState<number[]>([]);
+  const [loadingProvinces, setLoadingProvinces] = useState(false);
   const selectedCountry = countries.find(
     (country) => country.code.trim() === countryCode
   );
@@ -49,6 +64,10 @@ export default function EditOrganizationButton({
         name,
         slug,
         countryCode,
+        provinceIds,
+        communeIds,
+        latitude: latitude === "" ? null : Number(latitude),
+        longitude: longitude === "" ? null : Number(longitude),
         status: status as "PENDING" | "ACTIVE" | "SUSPENDED" | "CLOSED",
       });
 
@@ -58,6 +77,7 @@ export default function EditOrganizationButton({
       }
 
       setOpen(false);
+      router.refresh();
     } catch {
       setMessage("Unable to save organization changes.");
     } finally {
@@ -69,9 +89,17 @@ export default function EditOrganizationButton({
     <>
       <button
         type="button"
-        onClick={() => {
+        onClick={async () => {
           setMessage("");
+          setLoadingProvinces(true);
           setOpen(true);
+          const result = await getOrganizationProvinceIds(organization.id);
+          setProvinceIds(result.success ? result.provinceIds : []);
+          if (!result.success) setMessage(`Error: ${result.message}`);
+          const communeResult = await getOrganizationCommuneIds(organization.id);
+          setCommuneIds(communeResult.success ? communeResult.communeIds : []);
+          if (!communeResult.success) setMessage(`Error: ${communeResult.message}`);
+          setLoadingProvinces(false);
         }}
         aria-label={`Edit ${organization.name}`}
         title="Edit"
@@ -102,7 +130,7 @@ export default function EditOrganizationButton({
                   Edit organization
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  Update organization details and status.
+                  Update organization details, map coordinates, and status.
                 </p>
               </div>
               <button
@@ -142,7 +170,11 @@ export default function EditOrganizationButton({
                   <select
                     required
                     value={countryCode}
-                    onChange={(event) => setCountryCode(event.target.value)}
+                    onChange={(event) => {
+                      setCountryCode(event.target.value);
+                      setProvinceIds([]);
+                      setCommuneIds([]);
+                    }}
                     className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 font-normal outline-none focus:border-teal-600"
                   >
                     {countries.map((country) => (
@@ -152,6 +184,63 @@ export default function EditOrganizationButton({
                     ))}
                   </select>
                 </label>
+                <div className="sm:col-span-2">
+                  {loadingProvinces ? (
+                    <p role="status" className="text-sm text-slate-500">Loading assigned provinces…</p>
+                  ) : (
+                    <ProvinceMultiSelect
+                      countryCode={countryCode}
+                      value={provinceIds}
+                      onChange={(ids) => {
+                        setProvinceIds(ids);
+                        setCommuneIds([]);
+                      }}
+                    />
+                  )}
+                </div>
+                <label className="text-sm font-medium text-slate-700">
+                  Latitude
+                  <input
+                    required
+                    type="number"
+                    min="-90"
+                    max="90"
+                    step="any"
+                    value={latitude}
+                    onChange={(event) => setLatitude(event.target.value)}
+                    placeholder="e.g. -4.325"
+                    className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 font-normal outline-none focus:border-teal-600"
+                  />
+                </label>
+                <label className="text-sm font-medium text-slate-700">
+                  Longitude
+                  <input
+                    required
+                    type="number"
+                    min="-180"
+                    max="180"
+                    step="any"
+                    value={longitude}
+                    onChange={(event) => setLongitude(event.target.value)}
+                    placeholder="e.g. 15.307"
+                    className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 font-normal outline-none focus:border-teal-600"
+                  />
+                </label>
+                <p className="text-xs text-slate-500 sm:col-span-2">
+                  Enter decimal coordinates for the institution&apos;s location. Latitude ranges from -90 to 90; longitude ranges from -180 to 180.
+                </p>
+                <div className="sm:col-span-2">
+                  {loadingProvinces ? (
+                    <p role="status" className="text-sm text-slate-500">Loading assigned subdivisions…</p>
+                  ) : (
+                    <CommuneMultiSelect
+                      countryCode={countryCode}
+                      provinceIds={provinceIds}
+                      value={communeIds}
+                      onChange={setCommuneIds}
+                    />
+                  )}
+                </div>
                 <label className="text-sm font-medium text-slate-700">
                   Currency
                   <input
@@ -204,7 +293,7 @@ export default function EditOrganizationButton({
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || loadingProvinces || (provinceIds.length === 0 && status !== "CLOSED")}
                   className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                 >
                   {saving ? "Saving..." : "Save changes"}

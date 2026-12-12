@@ -39,7 +39,7 @@ export default function CountryForm() {
       <div className="mb-5">
         <h2 className="text-lg font-semibold text-slate-900">Add a country</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Country subdivisions are imported automatically from geoBoundaries.
+          Country, province, and subdivision centre coordinates are calculated automatically from the imported geoBoundaries.
         </p>
       </div>
 

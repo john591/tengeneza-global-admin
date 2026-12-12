@@ -1,5 +1,6 @@
 
 "use client";
+import Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 
@@ -71,10 +72,15 @@ export default function SuperuserLogin() {
         {/* Left panel */}
         <section className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-slate-900 via-[#123B50] to-[#167D83] p-12 text-white">
           <div>
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/15 text-2xl">
-                📍
-              </div>
+              <div className="flex items-center gap-3">
+              <Image
+                src="/tengeneza-logo-round.svg"
+                alt="Tengeneza"
+                width={56}
+                height={56}
+                className="h-14 w-14 rounded-full"
+                priority
+              />
               <div>
                 <h1 className="text-2xl font-bold tracking-wide">
                   TENGENEZA
@@ -108,6 +114,14 @@ export default function SuperuserLogin() {
         <section className="flex flex-col justify-center px-8 py-14 sm:px-14 lg:px-16">
           <div className="mx-auto w-full max-w-md">
             <div className="mb-10 lg:hidden">
+              <Image
+                src="/tengeneza-logo-round.svg"
+                alt="Tengeneza"
+                width={48}
+                height={48}
+                className="mb-3 h-12 w-12 rounded-full"
+                priority
+              />
               <h1 className="text-2xl font-bold text-[#123B50]">
                 TENGENEZA
               </h1>

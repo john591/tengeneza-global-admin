@@ -1,5 +1,6 @@
 
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import DashboardShell from "./dashboard-shell";
@@ -22,6 +23,10 @@ async function AuthenticatedDashboard({
 }: {
   children: React.ReactNode;
 }) {
+  // Auth and role checks depend on request cookies and may call Date.now()
+  // internally. Keep them out of the cached prerender and run per request.
+  await connection();
+
   const supabase = await createClient();
 
   const {

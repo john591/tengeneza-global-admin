@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import CountryForm from "./components/country-form";
+import CountryAdministrativeBrowser from "./components/country-administrative-browser";
+import GenerateCountryCoordinatesButton from "./components/generate-country-coordinates-button";
 
 export const maxDuration = 60;
 
@@ -14,13 +16,16 @@ type Country = {
   subdivision_level: number;
   subdivision_count: number;
   boundary_source: string | null;
+  boundary_source_url: string | null;
   boundary_license: string | null;
   boundary_year: number | null;
+  latitude: number | null;
+  longitude: number | null;
 };
 
 export default function CountriesPage() {
   return (
-    <main className="mx-auto max-w-7xl space-y-8">
+    <main className="w-full space-y-8">
       <header>
         <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
         <h1 className="mt-2 text-2xl font-bold text-slate-900">Country Management</h1>
@@ -29,10 +34,10 @@ export default function CountriesPage() {
         </p>
       </header>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+      <div className="space-y-6">
         <CountryForm />
         <Suspense fallback={<CountriesLoading />}>
-          <CountriesTable />
+          <CountriesContent />
         </Suspense>
       </div>
 
@@ -43,12 +48,12 @@ export default function CountriesPage() {
   );
 }
 
-async function CountriesTable() {
+async function CountriesContent() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("countries")
     .select(
-      "code, iso3, name, currency, timezone, subdivision_name, subdivision_level, subdivision_count, boundary_source, boundary_license, boundary_year"
+      "code, iso3, name, currency, timezone, subdivision_name, subdivision_level, subdivision_count, boundary_source, boundary_source_url, boundary_license, boundary_year, latitude, longitude"
     )
     .order("name");
   const countries = (data ?? []) as Country[];
@@ -61,6 +66,15 @@ async function CountriesTable() {
     );
   }
 
+  return (
+    <>
+      <CountryAdministrativeBrowser countries={countries} />
+      <CountriesTable countries={countries} />
+    </>
+  );
+}
+
+function CountriesTable({ countries }: { countries: Country[] }) {
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="border-b border-slate-100 px-5 py-4">
@@ -75,8 +89,12 @@ async function CountriesTable() {
             <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3 font-semibold">Country</th>
-                <th className="px-4 py-3 font-semibold">Currency / timezone</th>
-                <th className="px-4 py-3 text-right font-semibold">Divisions</th>
+                <th className="px-4 py-3 font-semibold">Currency</th>
+                <th className="px-4 py-3 font-semibold">Timezone</th>
+                <th className="px-4 py-3 font-semibold">Divisions</th>
+                <th className="px-4 py-3 font-semibold">Coordinates</th>
+                <th className="px-4 py-3 font-semibold">Source</th>
+                <th className="px-4 py-3 font-semibold">Year / license</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -88,14 +106,42 @@ async function CountriesTable() {
                       {country.code.trim()}{country.iso3 ? ` · ${country.iso3.trim()}` : ""}
                     </p>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">
-                    <p>{country.currency.trim()}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">{country.timezone}</p>
-                  </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-slate-600">{country.currency.trim()}</td>
+                  <td className="px-4 py-3 text-slate-600">{country.timezone}</td>
+                  <td className="px-4 py-3">
                     <p className="font-semibold text-slate-900">{country.subdivision_count}</p>
-                    <p className="mt-0.5 max-w-32 text-xs text-slate-500">
+                    <p className="mt-0.5 max-w-40 text-xs text-slate-500">
                       {country.subdivision_name} · ADM{country.subdivision_level}
+                    </p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <p className="tabular-nums text-slate-700">
+                      {country.latitude !== null && country.longitude !== null
+                        ? `${country.latitude}, ${country.longitude}`
+                        : "Not generated"}
+                    </p>
+                    <div className="mt-1">
+                      <GenerateCountryCoordinatesButton countryCode={country.code.trim()} />
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {country.boundary_source_url ? (
+                      <a
+                        href={country.boundary_source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-teal-700 underline decoration-teal-200 underline-offset-2 hover:text-teal-900"
+                      >
+                        {country.boundary_source ?? "Open source"}
+                      </a>
+                    ) : (
+                      country.boundary_source ?? "—"
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    <p>{country.boundary_year ?? "—"}</p>
+                    <p className="mt-0.5 max-w-40 text-xs text-slate-500">
+                      {country.boundary_license ?? "—"}
                     </p>
                   </td>
                 </tr>

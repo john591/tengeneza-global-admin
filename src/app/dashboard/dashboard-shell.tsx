@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import {
   LayoutDashboard,
@@ -18,7 +19,6 @@ import {
   LogOut,
   Menu,
   X,
-  MapPin,
   ChevronDown,
   UserRound,
 } from "lucide-react";
@@ -67,9 +67,14 @@ export default function DashboardShell({
     <aside className="flex h-full flex-col bg-[#10283A] text-white">
       <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
         <Link href="/dashboard" className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-500">
-            <MapPin size={24} />
-          </div>
+          <Image
+            src="/tengeneza-logo-round.svg"
+            alt="Tengeneza"
+            width={48}
+            height={48}
+            className="h-12 w-12 rounded-full"
+            priority
+          />
           <div>
             <p className="text-xl font-bold tracking-wide">TENGENEZA</p>
             <p className="text-[10px] tracking-[0.22em] text-teal-300">
