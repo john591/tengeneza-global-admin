@@ -1,5 +1,6 @@
 
 import { redirect, notFound } from "next/navigation";
+import Link from "next/link";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -107,9 +108,17 @@ export default async function InstitutionUsersPage({
   return (
     <div className="space-y-8">
       <div>
-        <div className="mb-2 text-sm text-gray-500">
-          Dashboard / Institutions / {organization.name} / Users
-        </div>
+        <nav aria-label="Breadcrumb" className="mb-2 text-sm text-gray-500">
+          <ol className="flex flex-wrap items-center gap-2">
+            <li><Link href="/dashboard" className="hover:text-teal-700 hover:underline">Dashboard</Link></li>
+            <li aria-hidden="true">/</li>
+            <li><Link href="/dashboard/institutions" className="hover:text-teal-700 hover:underline">Institutions</Link></li>
+            <li aria-hidden="true">/</li>
+            <li><Link href={`/dashboard/institutions/${organization.id}`} className="hover:text-teal-700 hover:underline">{organization.name}</Link></li>
+            <li aria-hidden="true">/</li>
+            <li><Link href={`/dashboard/institutions/${organization.id}/users`} aria-current="page" className="font-medium text-gray-700 hover:text-teal-700 hover:underline">Users</Link></li>
+          </ol>
+        </nav>
 
         <h1 className="text-2xl font-bold text-gray-900">
           User Management
