@@ -4,7 +4,7 @@ import { redirect, notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-import InstitutionUsersManager, { type InstitutionUser } from "./components/institution-users-manager";
+import InstitutionUsersManager, { type InstitutionInvitation, type InstitutionUser } from "./components/institution-users-manager";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -45,7 +45,7 @@ export default async function InstitutionUsersPage({
     notFound();
   }
 
-  const [membershipResult, roleResult] = await Promise.all([
+  const [membershipResult, roleResult, invitationResult] = await Promise.all([
     admin
       .from("organization_members")
       .select("id, user_id, status, is_primary_admin, joined_at, created_at")
@@ -57,6 +57,11 @@ export default async function InstitutionUsersPage({
       .eq("organization_id", organization.id)
       .eq("scope", "ORGANIZATION")
       .is("revoked_at", null),
+    admin
+      .from("organization_invitations")
+      .select("id, email, role, status, created_at, updated_at")
+      .eq("organization_id", organization.id)
+      .order("created_at", { ascending: false }),
   ]);
 
   const memberships = membershipResult.data ?? [];
@@ -90,6 +95,14 @@ export default async function InstitutionUsersPage({
     };
   });
   const availableRoles = [...new Set((roleResult.data ?? []).map((role) => role.role))];
+  const invitations: InstitutionInvitation[] = (invitationResult.data ?? []).map((invitation) => ({
+    id: invitation.id,
+    email: invitation.email,
+    role: invitation.role,
+    status: invitation.status,
+    createdAt: invitation.created_at,
+    updatedAt: invitation.updated_at,
+  }));
 
   return (
     <div className="space-y-8">
@@ -137,7 +150,8 @@ export default async function InstitutionUsersPage({
         organizationActive={organization.status === "ACTIVE"}
         users={institutionUsers}
         availableRoles={availableRoles}
-        loadError={membershipResult.error?.message ?? roleResult.error?.message ?? ""}
+        invitations={invitations}
+        loadError={membershipResult.error?.message ?? roleResult.error?.message ?? invitationResult.error?.message ?? ""}
       />
     </div>
   );

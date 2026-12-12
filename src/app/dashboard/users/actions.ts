@@ -308,7 +308,7 @@ export async function deleteOrganizationInvitation(invitationId: string): Promis
   const admin = createAdminClient();
   const { data: invitation, error: lookupError } = await admin
     .from("organization_invitations")
-    .select("id, status")
+    .select("id, status, organization_id")
     .eq("id", invitationId)
     .maybeSingle();
   if (lookupError || !invitation) return { success: false, message: "Invitation not found." };
@@ -323,6 +323,7 @@ export async function deleteOrganizationInvitation(invitationId: string): Promis
   if (error) return { success: false, message: error.message };
   if (!deletedInvitation) return { success: false, message: "This invitation has already been accepted or deleted." };
   revalidatePath("/dashboard/users");
+  revalidatePath(`/dashboard/institutions/${invitation.organization_id}/users`);
   return { success: true, message: "Invitation deleted." };
 }
 
