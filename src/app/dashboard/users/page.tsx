@@ -1,9 +1,12 @@
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import UsersTable, { type PlatformUser } from "./components/users-table";
 
 export default async function UsersPage() {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user: currentUser },
@@ -30,7 +33,7 @@ export default async function UsersPage() {
         <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
         <h1 className="mt-2 text-2xl font-bold text-slate-900">User Management</h1>
         <p className="mt-2 text-sm text-slate-500">
-          Review platform accounts and their registration status.
+          View accounts, update user details, and manage platform access.
         </p>
       </div>
 
@@ -44,51 +47,25 @@ export default async function UsersPage() {
           <p className="mt-2 text-sm text-slate-500">Platform accounts will appear here.</p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-5 py-4 font-semibold">User</th>
-                  <th className="px-5 py-4 font-semibold">Email</th>
-                  <th className="px-5 py-4 font-semibold">Created</th>
-                  <th className="px-5 py-4 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.users.map((platformUser) => {
-                  const fullName = platformUser.user_metadata?.full_name;
-                  const name = typeof fullName === "string" ? fullName : "—";
-                  const confirmed = Boolean(platformUser.email_confirmed_at);
-
-                  return (
-                    <tr key={platformUser.id}>
-                      <td className="px-5 py-4 font-medium text-slate-900">{name}</td>
-                      <td className="px-5 py-4 text-slate-600">{platformUser.email ?? "—"}</td>
-                      <td className="px-5 py-4 text-slate-600">
-                        {new Date(platformUser.created_at).toLocaleDateString("en", {
-                          year: "numeric",
-                          month: "short",
-                          day: "numeric",
-                        })}
-                      </td>
-                      <td className="px-5 py-4">
-                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                          confirmed
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}>
-                          {confirmed ? "Confirmed" : "Pending confirmation"}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+        <div className="space-y-3">
+          <UsersTable
+            users={data.users.map((platformUser): PlatformUser => {
+              const fullName = platformUser.user_metadata?.full_name;
+              const organizationName = platformUser.user_metadata?.organization_name;
+              return {
+                id: platformUser.id,
+                fullName: typeof fullName === "string" ? fullName : "",
+                email: platformUser.email ?? "",
+                createdAt: platformUser.created_at,
+                lastSignInAt: platformUser.last_sign_in_at ?? null,
+                emailConfirmedAt: platformUser.email_confirmed_at ?? null,
+                organizationName: typeof organizationName === "string" ? organizationName : null,
+              };
+            })}
+            currentUserId={currentUser.id}
+          />
           {data.users.length === 100 && (
-            <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+            <p className="px-1 py-2 text-xs text-slate-500">
               Showing the first 100 accounts.
             </p>
           )}
