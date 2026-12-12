@@ -20,15 +20,15 @@ export default function MapboxInstitutionMap({
   institutions: InstitutionMarker[];
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<MapboxMap | null>(null);
+  const [map, setMap] = useState<MapboxMap | null>(null);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     if (!accessToken || !containerRef.current) return;
     let cancelled = false;
-    let map: MapboxMap | null = null;
-    let markers: { remove: () => void }[] = [];
+    let mapInstance: MapboxMap | null = null;
+    setMap(null);
     setReady(false);
     setError("");
 
@@ -36,6 +36,10 @@ export default function MapboxInstitutionMap({
       try {
         const mapboxgl = await import("mapbox-gl/esm");
         if (cancelled || !containerRef.current) return;
+        if (!mapboxgl.supported()) {
+          setError("Mapbox requires WebGL. Enable hardware acceleration in your browser and reload the page.");
+          return;
+        }
 
         const createdMap = new mapboxgl.Map({
           accessToken,
@@ -45,16 +49,42 @@ export default function MapboxInstitutionMap({
           zoom: 1.2,
           attributionControl: true,
         });
-        map = createdMap;
-        mapRef.current = createdMap;
+        mapInstance = createdMap;
         createdMap.addControl(new mapboxgl.NavigationControl(), "top-right");
 
-        createdMap.on("load", () => {
+        createdMap.once("load", () => {
           if (cancelled) return;
+          createdMap.resize();
+          setMap(createdMap);
           setReady(true);
+        });
+        createdMap.on("error", (event) => {
+          if (!cancelled && event.error) setError(event.error.message);
+        });
+      } catch {
+        if (!cancelled) setError("Mapbox could not be loaded in this browser.");
+      }
+    }
 
-          const bounds = new mapboxgl.LngLatBounds();
-          for (const institution of institutions) {
+    void initializeMap();
+    return () => {
+      cancelled = true;
+      mapInstance?.remove();
+    };
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!map || !ready) return;
+    const currentMap = map;
+    let cancelled = false;
+    const markers: { remove: () => void }[] = [];
+
+    async function updateMarkers() {
+      try {
+        const mapboxgl = await import("mapbox-gl/esm");
+        if (cancelled) return;
+        const bounds = new mapboxgl.LngLatBounds();
+        for (const institution of institutions) {
             const element = document.createElement("button");
             element.type = "button";
             element.setAttribute(
@@ -96,35 +126,28 @@ export default function MapboxInstitutionMap({
             const marker = new mapboxgl.Marker({ element, anchor: "center" })
               .setLngLat([institution.longitude, institution.latitude])
               .setPopup(new mapboxgl.Popup({ offset: 14 }).setDOMContent(popupContent))
-              .addTo(createdMap);
+              .addTo(currentMap);
             markers.push(marker);
             bounds.extend([institution.longitude, institution.latitude]);
-          }
+        }
 
-          if (institutions.length === 1) {
-            createdMap.setCenter([institutions[0].longitude, institutions[0].latitude]);
-            createdMap.setZoom(5);
-          } else if (institutions.length > 1) {
-            createdMap.fitBounds(bounds, { padding: 64, maxZoom: 6, duration: 0 });
-          }
-        });
-
-        createdMap.on("error", (event) => {
-          if (!cancelled && event.error) setError(event.error.message);
-        });
+        if (institutions.length === 1) {
+          currentMap.setCenter([institutions[0].longitude, institutions[0].latitude]);
+          currentMap.setZoom(5);
+        } else if (institutions.length > 1) {
+          currentMap.fitBounds(bounds, { padding: 64, maxZoom: 6, duration: 0 });
+        }
       } catch {
-        if (!cancelled) setError("Mapbox could not be loaded in this browser.");
+        if (!cancelled) setError("Institution locations could not be added to the map.");
       }
     }
 
-    void initializeMap();
+    void updateMarkers();
     return () => {
       cancelled = true;
       markers.forEach((marker) => marker.remove());
-      map?.remove();
-      if (mapRef.current === map) mapRef.current = null;
     };
-  }, [accessToken, institutions]);
+  }, [institutions, map, ready]);
 
   if (!accessToken) {
     return (
@@ -135,8 +158,8 @@ export default function MapboxInstitutionMap({
   }
 
   return (
-    <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#e8f2f3]">
-      <div ref={containerRef} role="region" aria-label="Map of institution locations" className="absolute inset-0" />
+    <div className="relative h-[600px] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#e8f2f3]">
+      <div ref={containerRef} role="region" aria-label="Map of institution locations" className="h-full w-full" />
       {!ready && !error && (
         <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 text-sm text-slate-700">
           Loading Mapbox map...
