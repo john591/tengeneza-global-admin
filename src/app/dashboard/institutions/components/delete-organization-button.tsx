@@ -6,14 +6,17 @@ import { Trash2, X } from "lucide-react";
 import {
   confirmOrganizationDeletion,
   requestOrganizationDeletionCode,
-} from "../actions";
+} from "../deletion-actions";
 
 export default function DeleteOrganizationButton({
   organizationId,
   organizationName,
+  canDelete,
 }: {
   organizationId: string;
   organizationName: string;
+  /** Only closed institutions can be deleted. */
+  canDelete: boolean;
 }) {
   const router = useRouter();
   const [step, setStep] = useState<"closed" | "confirm" | "code">("closed");
@@ -71,9 +74,10 @@ export default function DeleteOrganizationButton({
       <button
         type="button"
         onClick={() => setStep("confirm")}
+        disabled={!canDelete}
         aria-label={`Delete ${organizationName}`}
-        title="Delete"
-        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-600 transition hover:bg-red-50 hover:text-red-700"
+        title={canDelete ? "Delete" : "Close the institution before deleting it"}
+        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-600 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-600"
       >
         <Trash2 size={17} />
       </button>

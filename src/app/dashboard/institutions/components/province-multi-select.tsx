@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
-import { getCountryProvinces } from "../actions";
+import { getCountryProvinces } from "../geography-actions";
 
 type ProvinceOption = { id: number; code: string; name: string };
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Building2, Search, X } from "lucide-react";
 import { getCountryAdministrativeDivisions, getCountryInstitutions } from "../actions";
 import WorldCountryMap from "./world-country-map";
@@ -70,8 +70,16 @@ export default function CountryAdministrativeBrowser({
   const [mapFeatures, setMapFeatures] = useState<MapArea[]>([]);
   const [subdivisionMapFeatures, setSubdivisionMapFeatures] = useState<MapArea[]>([]);
   const [institutionProvinceCodes, setInstitutionProvinceCodes] = useState<string[]>([]);
-  const [institutionProvinceNames, setInstitutionProvinceNames] = useState<string[]>([]);
+  const [institutionSubdivisionCodes, setInstitutionSubdivisionCodes] = useState<string[]>([]);
   const [mapUnavailable, setMapUnavailable] = useState(false);
+  const registeredCountryCodes = useMemo(
+    () => countries.map((country) => country.code.trim()),
+    [countries]
+  );
+  const selectCountry = useCallback((code: string) => {
+    setCountryCode(code);
+    setProvinceSearch("");
+  }, []);
   const selectedCountry = countries.find(
     (country) => country.code.trim() === countryCode
   );
@@ -115,7 +123,7 @@ export default function CountryAdministrativeBrowser({
         setMapFeatures([]);
         setSubdivisionMapFeatures([]);
         setInstitutionProvinceCodes([]);
-        setInstitutionProvinceNames([]);
+        setInstitutionSubdivisionCodes([]);
         return;
       }
 
@@ -131,7 +139,7 @@ export default function CountryAdministrativeBrowser({
           setMapFeatures([]);
           setSubdivisionMapFeatures([]);
           setInstitutionProvinceCodes([]);
-          setInstitutionProvinceNames([]);
+          setInstitutionSubdivisionCodes([]);
           return;
         }
         setProvinces(result.provinces);
@@ -139,7 +147,7 @@ export default function CountryAdministrativeBrowser({
         setMapFeatures(result.mapFeatures);
         setSubdivisionMapFeatures(result.subdivisionMapFeatures);
         setInstitutionProvinceCodes(result.institutionProvinceCodes);
-        setInstitutionProvinceNames(result.institutionProvinceNames);
+        setInstitutionSubdivisionCodes(result.institutionSubdivisionCodes);
         setMapUnavailable(result.mapUnavailable);
       } catch {
         if (!active) return;
@@ -149,7 +157,7 @@ export default function CountryAdministrativeBrowser({
         setMapFeatures([]);
         setSubdivisionMapFeatures([]);
         setInstitutionProvinceCodes([]);
-        setInstitutionProvinceNames([]);
+        setInstitutionSubdivisionCodes([]);
         setMapUnavailable(true);
       } finally {
         if (active) setLoading(false);
@@ -175,7 +183,7 @@ export default function CountryAdministrativeBrowser({
           Country
           <select
             value={countryCode}
-            onChange={(event) => setCountryCode(event.target.value)}
+            onChange={(event) => selectCountry(event.target.value)}
             disabled={countries.length === 0}
             className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-teal-600 disabled:cursor-wait disabled:bg-slate-100"
           >
@@ -204,7 +212,10 @@ export default function CountryAdministrativeBrowser({
               features={mapFeatures}
               subdivisionFeatures={subdivisionMapFeatures}
               institutionProvinceCodes={institutionProvinceCodes}
-              institutionProvinceNames={institutionProvinceNames}
+              institutionSubdivisionCodes={institutionSubdivisionCodes}
+              registeredCountryCodes={registeredCountryCodes}
+              onSelectCountry={selectCountry}
+              onSelectProvince={setProvinceSearch}
             />
             {loading && (
               <p role="status" className="mt-2 text-sm text-slate-500">

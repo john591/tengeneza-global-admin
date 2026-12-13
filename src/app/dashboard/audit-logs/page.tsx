@@ -1,4 +1,7 @@
+import PageHeader from "@/components/page-header";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
+import { requireSuperuser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import AuditLogTable, { type AuditLogEntry } from "./audit-log-table";
 
@@ -8,6 +11,8 @@ export default function AuditLogsPage() {
 
 async function AuditLogsContent() {
   await connection();
+  const auth = await requireSuperuser();
+  if (!auth.ok) redirect(auth.reason === "unauthenticated" ? "/login" : "/dashboard");
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("global_admin_audit_logs")
@@ -17,11 +22,7 @@ async function AuditLogsContent() {
 
   return (
     <main className="mx-auto w-full max-w-[1500px] space-y-8">
-      <header>
-        <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
-        <h1 className="mt-2 text-2xl font-bold text-slate-900">Audit logs</h1>
-        <p className="mt-2 max-w-3xl text-sm text-slate-500">Review recent changes to organizations, memberships, roles, invitations, countries and geographic assignments.</p>
-      </header>
+      <PageHeader title="Audit log" description="The 250 most recent privileged changes: institutions, memberships, roles, invitations, accounts, countries and SQL editor statements." />
       {error ? (
         <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900">
           <h2 className="font-bold">Audit logging is not installed yet.</h2>

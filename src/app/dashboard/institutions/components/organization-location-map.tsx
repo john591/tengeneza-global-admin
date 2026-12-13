@@ -1,38 +1,10 @@
 import EditOrganizationButton from "./edit-organization-button";
+import type { MapCountry, MapOrganization } from "@/lib/institutions/map-data";
 import MapboxInstitutionMap from "./mapbox-institution-map";
 
-type OrganizationLocation = {
-  id: string;
-  name: string;
-  slug: string;
-  country_code: string;
-  timezone: string;
-  currency: string;
-  status: string;
-  countryName: string;
-  latitude: number | null;
-  longitude: number | null;
-  locationSource: "exact" | "commune" | "province" | "country" | null;
-  storedLatitude: number | null;
-  storedLongitude: number | null;
-  coverage: CoverageArea[];
-};
+type OrganizationLocation = MapOrganization;
 
-type CoverageArea = {
-  id: string;
-  name: string;
-  countryName: string;
-  kind: "province" | "commune";
-  geometry: unknown;
-};
-
-type CountryOption = {
-  code: string;
-  name: string;
-  currency: string;
-  timezone: string;
-  subdivision_count: number;
-};
+type CountryOption = MapCountry;
 
 export default function OrganizationLocationMap({
   organizations,
@@ -98,8 +70,8 @@ export default function OrganizationLocationMap({
                   latitude: organization.latitude as number,
                   longitude: organization.longitude as number,
                   locationSource: organization.locationSource ?? "country",
+                  status: organization.status.toUpperCase(),
                 }))}
-                coverage={organizations.flatMap((organization) => organization.coverage)}
               />
               {located.length === 0 && accessToken && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center text-sm font-medium text-slate-700">

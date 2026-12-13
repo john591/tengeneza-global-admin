@@ -20,7 +20,7 @@ export async function createClient() {
             });
           } catch {
             // Les Server Components ne peuvent pas modifier les cookies.
-            // La session sera actualisée par un contexte serveur adapté.
+            // The session is refreshed by a server context that can write cookies.
           }
         },
       },

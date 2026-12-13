@@ -6,7 +6,7 @@ import { Pencil, X } from "lucide-react";
 import {
   updateOrganizationProvinceAssignments,
   updateOrganizationProvinceCommunes,
-} from "../actions";
+} from "../geography-actions";
 
 type GeographyOption = { id: number; name: string; code: string; description?: string };
 

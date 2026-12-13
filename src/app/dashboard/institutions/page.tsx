@@ -1,12 +1,13 @@
+import PageHeader from "@/components/page-header";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { Eye } from "lucide-react";
+import { Eye, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import EditOrganizationButton from "./components/edit-organization-button";
 import DeleteOrganizationButton from "./components/delete-organization-button";
 import OrganizationLocationMap from "./components/organization-location-map";
-import { getCountryAdministrativeDivisions } from "../countries/actions";
+import { getInstitutionMapData } from "@/lib/institutions/map-data";
 
 type Organization = {
   id: string;
@@ -35,25 +36,19 @@ type CountryOption = {
 export default function InstitutionsPage() {
   return (
     <section className="mx-auto max-w-7xl">
-      <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <p className="text-sm font-medium text-teal-700">
-            TENGENEZA GLOBAL ADMIN
-          </p>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900">
-            Institution Management
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Manage institutions registered on the Tengeneza platform.
-          </p>
-        </div>
-
-        <Link
-          href="/dashboard/institutions/new"
-          className="rounded-lg bg-teal-700 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-teal-800"
-        >
-          + Create New Organization
-        </Link>
+      <div className="mb-8">
+        <PageHeader
+          title="Institutions"
+          description="Institutions registered on the Tengeneza platform, where they operate, and who manages them."
+          actions={
+            <Link
+              href="/dashboard/institutions/new"
+              className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
+            >
+              <Plus size={16} aria-hidden /> New institution
+            </Link>
+          }
+        />
       </div>
 
       <Suspense fallback={<OrganizationsLoading />}>
@@ -90,7 +85,6 @@ async function OrganizationsTable() {
     ? await supabase.from("provinces").select("id, nom, latitude, longitude").in("id", provinceIds)
     : { data: [] };
   const provinceNameById = new Map((provinceRows ?? []).map((province) => [province.id, province.nom]));
-  const provinceById = new Map((provinceRows ?? []).map((province) => [province.id, province]));
   const provinceNamesByOrganization = new Map<string, string[]>();
   for (const assignment of assignments ?? []) {
     const names = provinceNamesByOrganization.get(assignment.organization_id) ?? [];
@@ -99,141 +93,10 @@ async function OrganizationsTable() {
     provinceNamesByOrganization.set(assignment.organization_id, names);
   }
 
-  const organizationIds = rawOrganizations.map((organization) => organization.id);
-  const { data: communeAssignments } = organizationIds.length
-    ? await supabase
-        .from("organization_communes")
-        .select("organization_id, commune_id")
-        .in("organization_id", organizationIds)
-    : { data: [] };
-  const communeIds = [...new Set((communeAssignments ?? []).map((assignment) => assignment.commune_id))];
-  const { data: communeRows } = communeIds.length
-    ? await supabase.from("communes").select("id, latitude, longitude").in("id", communeIds)
-    : { data: [] };
-  const communeById = new Map((communeRows ?? []).map((commune) => [commune.id, commune]));
-  const provinceAssignmentsByOrganization = new Map<string, number[]>();
-  for (const assignment of assignments ?? []) {
-    const ids = provinceAssignmentsByOrganization.get(assignment.organization_id) ?? [];
-    ids.push(assignment.province_id);
-    provinceAssignmentsByOrganization.set(assignment.organization_id, ids);
-  }
-  const communeAssignmentsByOrganization = new Map<string, number[]>();
-  for (const assignment of communeAssignments ?? []) {
-    const ids = communeAssignmentsByOrganization.get(assignment.organization_id) ?? [];
-    ids.push(assignment.commune_id);
-    communeAssignmentsByOrganization.set(assignment.organization_id, ids);
-  }
-  function averagePoint(points: { latitude: number | null; longitude: number | null }[]) {
-    const valid = points.filter(
-      (point): point is { latitude: number; longitude: number } =>
-        point.latitude !== null && point.longitude !== null
-    );
-    if (valid.length === 0) return null;
-    return {
-      latitude: valid.reduce((sum, point) => sum + point.latitude, 0) / valid.length,
-      longitude: valid.reduce((sum, point) => sum + point.longitude, 0) / valid.length,
-    };
-  }
-
   const organizationsWithProvinces: Organization[] = organizations.map((organization) => ({
     ...organization,
     provinceNames: provinceNamesByOrganization.get(organization.id) ?? [],
   }));
-  const countryNameByCode = new Map(
-    countries.map((country) => [country.code.trim(), country.name])
-  );
-  const countryCodesForMap = [...new Set(organizations.map((organization) => organization.country_code.trim()))];
-  const countryMapData = new Map<string, Awaited<ReturnType<typeof getCountryAdministrativeDivisions>>>();
-  await Promise.all(countryCodesForMap.map(async (code) => {
-    countryMapData.set(code, await getCountryAdministrativeDivisions(code));
-  }));
-  const coverageByOrganization = new Map<string, { id: string; name: string; countryName: string; kind: "province" | "commune"; geometry: unknown }[]>();
-  for (const organization of organizations) {
-    const code = organization.country_code.trim();
-    const result = countryMapData.get(code);
-    if (!result?.success) continue;
-    const provinceIds = new Set(provinceAssignmentsByOrganization.get(organization.id) ?? []);
-    const communeIds = new Set(communeAssignmentsByOrganization.get(organization.id) ?? []);
-    const areas = [
-      ...result.provinces
-        .filter((province) => provinceIds.has(province.id) && province.geometry)
-        .map((province) => ({
-          id: `province-${province.id}`,
-          name: province.name,
-          countryName: countryNameByCode.get(code) ?? code,
-          kind: "province" as const,
-          geometry: province.geometry,
-        })),
-      ...result.subdivisions
-        .filter((subdivision) => communeIds.has(subdivision.id) && subdivision.geometry)
-        .map((subdivision) => ({
-          id: `commune-${subdivision.id}`,
-          name: subdivision.name,
-          countryName: countryNameByCode.get(code) ?? code,
-          kind: "commune" as const,
-          geometry: subdivision.geometry,
-        })),
-    ];
-    coverageByOrganization.set(organization.id, areas);
-  }
-  const mapOrganizations = organizations.map((organization) => {
-    let latitude = organization.latitude;
-    let longitude = organization.longitude;
-    let locationSource: "exact" | "commune" | "province" | "country" | null =
-      latitude !== null && longitude !== null ? "exact" : null;
-
-    if (locationSource === null) {
-      const communePoint = averagePoint(
-        (communeAssignmentsByOrganization.get(organization.id) ?? [])
-          .map((id) => communeById.get(id))
-          .filter((point): point is NonNullable<typeof point> => Boolean(point))
-      );
-      if (communePoint) {
-        ({ latitude, longitude } = communePoint);
-        locationSource = "commune";
-      }
-    }
-    if (locationSource === null) {
-      const provincePoint = averagePoint(
-        (provinceAssignmentsByOrganization.get(organization.id) ?? [])
-          .map((id) => provinceById.get(id))
-          .filter((point): point is NonNullable<typeof point> => Boolean(point))
-      );
-      if (provincePoint) {
-        ({ latitude, longitude } = provincePoint);
-        locationSource = "province";
-      }
-    }
-    if (locationSource === null) {
-      const country = countries.find(
-        (option) => option.code.trim() === organization.country_code.trim()
-      );
-      if (country?.latitude != null && country.longitude != null) {
-        latitude = country.latitude;
-        longitude = country.longitude;
-        locationSource = "country";
-      }
-    }
-
-    return {
-      id: organization.id,
-      name: organization.name,
-      slug: organization.slug,
-      country_code: organization.country_code,
-      timezone: organization.timezone,
-      currency: organization.currency,
-      status: organization.status,
-      countryName:
-        countryNameByCode.get(organization.country_code.trim()) ??
-        organization.country_code.trim(),
-      latitude,
-      longitude,
-      locationSource,
-      coverage: coverageByOrganization.get(organization.id) ?? [],
-      storedLatitude: organization.latitude,
-      storedLongitude: organization.longitude,
-    };
-  });
 
   return organizationResult.error ? (
     <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
@@ -313,6 +176,7 @@ async function OrganizationsTable() {
                       <DeleteOrganizationButton
                         organizationId={organization.id}
                         organizationName={organization.name}
+                        canDelete={organization.status.toUpperCase() === "CLOSED"}
                       />
                     </td>
                     <td className="px-3 py-4 text-center">
@@ -332,11 +196,36 @@ async function OrganizationsTable() {
           </div>
         </div>
       )}
-      <OrganizationLocationMap
-        organizations={mapOrganizations}
-        countries={countries}
-      />
+      <Suspense fallback={<MapLoading />}>
+        <InstitutionMapSection />
+      </Suspense>
     </>
+  );
+}
+
+async function InstitutionMapSection() {
+  await connection();
+  const data = await getInstitutionMapData();
+  if (!data.ok) {
+    return (
+      <div role="alert" className="mt-8 rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+        {data.message}
+      </div>
+    );
+  }
+  return <OrganizationLocationMap organizations={data.organizations} countries={data.countries} />;
+}
+
+function MapLoading() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+    >
+      <p className="px-6 py-4 text-sm text-slate-500">Loading institution map...</p>
+      <div className="h-[600px] animate-pulse bg-slate-50" />
+    </div>
   );
 }
 

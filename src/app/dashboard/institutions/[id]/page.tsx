@@ -211,9 +211,9 @@ export default async function InstitutionDetailsPage({
           <div className="flex flex-wrap items-center gap-3">
             <Link
               href={`/dashboard/institutions/${organization.id}/users`}
-              className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              className="inline-flex items-center rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
             >
-              Gérer les utilisateurs
+              Manage users
             </Link>
             <span
               className={`rounded-full px-3 py-1.5 text-xs font-semibold ${

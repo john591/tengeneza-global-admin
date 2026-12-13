@@ -3,11 +3,8 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, X } from "lucide-react";
-import {
-  getOrganizationCommuneIds,
-  getOrganizationProvinceIds,
-  updateOrganization,
-} from "../actions";
+import { getOrganizationCommuneIds, getOrganizationProvinceIds } from "../geography-actions";
+import { updateOrganization } from "../actions";
 import ProvinceMultiSelect from "./province-multi-select";
 import CommuneMultiSelect from "./commune-multi-select";
 
@@ -268,10 +265,16 @@ export default function EditOrganizationButton({
                     onChange={(event) => setStatus(event.target.value)}
                     className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 outline-none focus:border-teal-600"
                   >
-                    <option value="PENDING">Pending</option>
-                    <option value="ACTIVE">Active</option>
-                    <option value="SUSPENDED">Suspended</option>
-                    <option value="CLOSED">Closed</option>
+                    {organization.status.toUpperCase() === "CLOSED" ? (
+                      <option value="CLOSED">Closed (cannot be reopened)</option>
+                    ) : (
+                      <>
+                        <option value="PENDING">Pending</option>
+                        <option value="ACTIVE">Active</option>
+                        <option value="SUSPENDED">Suspended</option>
+                        <option value="CLOSED">Closed</option>
+                      </>
+                    )}
                   </select>
                 </label>
               </div>

@@ -1,16 +1,14 @@
+import PageHeader from "@/components/page-header";
 import SqlEditor from "./sql-editor";
 
-export default function SqlEditorPage() {
+export default async function SqlEditorPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { q } = await searchParams;
+  const initialQuery = (Array.isArray(q) ? q[0] : q)?.slice(0, 50_000);
+
   return (
     <main className="mx-auto w-full max-w-[1600px] space-y-8">
-      <header>
-        <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN / DATA MODEL</p>
-        <h1 className="mt-2 text-2xl font-bold text-slate-900">SQL Editor</h1>
-        <p className="mt-2 max-w-3xl text-sm text-slate-500">
-          Execute database statements and review their results. Access is restricted to active Global Admins.
-        </p>
-      </header>
-      <SqlEditor />
+      <PageHeader title="SQL editor" description="Run statements against the production database. Read-only by default; every statement is recorded in the audit log." />
+      <SqlEditor initialQuery={initialQuery} />
     </main>
   );
 }

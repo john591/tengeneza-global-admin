@@ -1,6 +1,10 @@
 
 "use server";
 
+import { recordAuditEvent } from "@/lib/audit";
+import { isEmailConfigured } from "@/lib/email/resend";
+import { invitationRedirectUrl, sendInvitationEmail } from "@/lib/email/invitation";
+import { requireSuperuser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
@@ -21,31 +25,17 @@ type ActionResult = {
 export async function inviteOrganizationUser(
   input: InviteAdminInput
 ): Promise<ActionResult> {
-  // 1. Verify the session
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
+  // 1-2. Verify the session and Superuser permissions
+  const auth = await requireSuperuser();
+  if (!auth.ok) {
     return {
       success: false,
-      message: "Your session has expired. Please sign in again.",
+      message: auth.reason === "unauthenticated"
+        ? "Your session has expired. Please sign in again."
+        : "Access denied. Superuser permission is required.",
     };
   }
-
-  // 2. Verify Superuser permissions
-  const { data: isSuperuser, error: roleError } =
-    await supabase.rpc("is_active_superuser");
-
-  if (roleError || isSuperuser !== true) {
-    return {
-      success: false,
-      message: "Access denied. Superuser permission is required.",
-    };
-  }
+  const { user } = auth;
 
   // 3. Validate the information
   const organizationId = input.organizationId?.trim();
@@ -72,7 +62,7 @@ export async function inviteOrganizationUser(
     };
   }
 
-  const admin = createAdminClient();
+  const admin = createAdminClient(user.id);
 
   // 4. Verify the organization
   const { data: organization, error: organizationError } =
@@ -115,12 +105,7 @@ export async function inviteOrganizationUser(
     }
   }
 
-  const corePlatformUrl =
-    process.env.CORE_PLATFORM_URL?.trim() ||
-    "https://core-platform.tengeneza.app";
-  const resendApiKey = process.env.RESEND_API_KEY;
-  const resendFromEmail = process.env.RESEND_FROM_EMAIL;
-  if (!resendApiKey || !resendFromEmail) {
+  if (!isEmailConfigured()) {
     return { success: false, message: "Resend email is not configured on the server." };
   }
 
@@ -148,21 +133,13 @@ export async function inviteOrganizationUser(
 
     return {
       success: false,
-      message: invitationError?.message ?? "Could not create the invitation.",
+      message: "Could not create the invitation.",
     };
   }
 
   // 7. Prepare the confirmation URL
-  let redirectUrl: URL;
-  try {
-    redirectUrl = new URL("/accept-invitation", corePlatformUrl);
-    const isLocalHttp =
-      redirectUrl.protocol === "http:" &&
-      ["localhost", "127.0.0.1"].includes(redirectUrl.hostname);
-    if (redirectUrl.protocol !== "https:" && !isLocalHttp) {
-      throw new Error("Core Platform URL must use HTTPS.");
-    }
-  } catch {
+  const redirectUrl = invitationRedirectUrl(invitation.id, organizationId);
+  if (!redirectUrl) {
     await admin
       .from("organization_invitations")
       .update({ status: "FAILED", updated_at: new Date().toISOString() })
@@ -173,8 +150,6 @@ export async function inviteOrganizationUser(
       message: "The Core Platform URL is invalid.",
     };
   }
-  redirectUrl.searchParams.set("invitation", invitation.id);
-  redirectUrl.searchParams.set("organizationId", organizationId);
 
   // 8. Generate the Supabase Auth link without sending its default email
   const { data: inviteData, error: inviteError } =
@@ -202,7 +177,7 @@ export async function inviteOrganizationUser(
 
     return {
       success: false,
-      message: inviteError?.message ?? "Could not generate the invitation link.",
+      message: "Could not generate the invitation link.",
     };
   }
 
@@ -229,37 +204,13 @@ export async function inviteOrganizationUser(
   }
 
   // 10. Send the invitation email through Resend
-  const escapeHtml = (value: string) =>
-    value.replace(/[&<>"']/g, (character) => {
-      const entities: Record<string, string> = {
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      };
-      return entities[character];
-    });
-
-  let emailSent = false;
-  try {
-    const resendResponse = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: resendFromEmail,
-        to: [email],
-        subject: `Invitation to join ${organization.name}`,
-        html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b"><h1>You're invited</h1><p>Hello ${escapeHtml(fullName)},</p><p>You have been invited to join <strong>${escapeHtml(organization.name)}</strong> with the role <strong>${escapeHtml(role)}</strong>.</p><p><a href="${escapeHtml(inviteData.properties.action_link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#123B50;color:#fff;text-decoration:none;font-weight:600">Accept invitation</a></p><p>If you were not expecting this invitation, you can ignore this email.</p></div>`,
-      }),
-    });
-    emailSent = resendResponse.ok;
-  } catch {
-    emailSent = false;
-  }
+  const emailSent = await sendInvitationEmail({
+    to: email,
+    fullName,
+    organizationName: organization.name,
+    role,
+    actionLink: inviteData.properties.action_link,
+  });
 
   if (!emailSent) {
     await admin.auth.admin.deleteUser(inviteData.user.id);
@@ -299,11 +250,16 @@ type OrganizationMemberProfileInput = {
 export async function updateOrganizationMemberProfile(
   input: OrganizationMemberProfileInput
 ): Promise<ActionResult> {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) return { success: false, message: "Your session has expired. Please sign in again." };
-  const { data: isSuperuser, error: roleError } = await supabase.rpc("is_active_superuser");
-  if (roleError || isSuperuser !== true) return { success: false, message: "Access denied. Superuser permission is required." };
+  const auth = await requireSuperuser();
+  if (!auth.ok) {
+    return {
+      success: false,
+      message: auth.reason === "unauthenticated"
+        ? "Your session has expired. Please sign in again."
+        : "Access denied. Superuser permission is required.",
+    };
+  }
+  const { user } = auth;
 
   const organizationId = input.organizationId?.trim();
   const membershipId = input.membershipId?.trim();
@@ -315,7 +271,7 @@ export async function updateOrganizationMemberProfile(
     return { success: false, message: "Enter a valid name and email address." };
   }
 
-  const admin = createAdminClient();
+  const admin = createAdminClient(user.id);
   const { data: membership, error: membershipError } = await admin
     .from("organization_members")
     .select("user_id")
@@ -333,6 +289,15 @@ export async function updateOrganizationMemberProfile(
   });
   if (updateError) return { success: false, message: updateError.message };
 
+  await recordAuditEvent({
+    actorUserId: user.id,
+    action: "UPDATE",
+    tableSchema: "auth",
+    tableName: "users",
+    recordKey: { id: membership.user_id },
+    oldData: { email: existing.user.email ?? null, full_name: existing.user.user_metadata?.full_name ?? null },
+    newData: { email, full_name: fullName },
+  });
   revalidatePath(`/dashboard/institutions/${organizationId}/users`);
   revalidatePath("/dashboard/users");
   return { success: true, message: "User details updated." };
@@ -342,15 +307,20 @@ export async function removeOrganizationMember(
   organizationId: string,
   membershipId: string
 ): Promise<ActionResult> {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) return { success: false, message: "Your session has expired. Please sign in again." };
-  const { data: isSuperuser, error: roleError } = await supabase.rpc("is_active_superuser");
-  if (roleError || isSuperuser !== true) return { success: false, message: "Access denied. Superuser permission is required." };
+  const auth = await requireSuperuser();
+  if (!auth.ok) {
+    return {
+      success: false,
+      message: auth.reason === "unauthenticated"
+        ? "Your session has expired. Please sign in again."
+        : "Access denied. Superuser permission is required.",
+    };
+  }
+  const { user } = auth;
 
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!uuidRegex.test(organizationId) || !uuidRegex.test(membershipId)) return { success: false, message: "Select a valid organization member." };
-  const admin = createAdminClient();
+  const admin = createAdminClient(user.id);
   const { data: membership, error: membershipError } = await admin
     .from("organization_members")
     .select("user_id")

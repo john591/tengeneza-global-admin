@@ -1,276 +1,34 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { requireSuperuser } from "@/lib/auth";
+import { parseCountryInput, type CountryInput } from "@/lib/countries/validation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
+import {
+  fetchBoundaryLevel,
+  getFeatureCode,
+  getFeatureName,
+  buildBoundaryIndex,
+  loadCountryMapBoundaries,
+  resolveAreaGeometry,
+  type BoundaryLevel,
+  type GeoBoundaryFeature,
+  type BoundaryIndex,
+  type MapBoundaryFeature,
+} from "@/lib/geo/boundaries";
+import {
+  centroidOfFeature,
+  centroidOfFeatures,
+  findParentArea,
+  roundCoordinate,
+  type Coordinate,
+} from "@/lib/geo/geometry";
 
-type CountryInput = {
-  code: string;
-  iso3: string;
-  name: string;
-  currency: string;
-  timezone: string;
-};
 
-type GeoBoundaryMetadata = {
-  boundaryCanonical?: string;
-  boundaryISO?: string;
-  boundaryLicense?: string;
-  boundaryName?: string;
-  boundarySource?: string;
-  boundarySourceURL?: string;
-  licenseSource?: string;
-  boundaryYearRepresented?: string;
-  boundaryType?: string;
-  gjDownloadURL?: string;
-  simplifiedGeometryGeoJSON?: string;
-  imagePreview?: string;
-};
-
-type GeoBoundaryFeature = {
-  properties?: Record<string, unknown>;
-  geometry?: {
-    type?: string;
-    coordinates?: unknown;
-  };
-};
-
-type GeoBoundaryFile = {
-  features?: GeoBoundaryFeature[];
-};
-
-type BoundaryLevel = {
-  level: number;
-  metadata: GeoBoundaryMetadata;
-  features: GeoBoundaryFeature[];
-};
-
-type Coordinate = { latitude: number; longitude: number };
-type RingCentroid = Coordinate & { area: number };
-
-function isPosition(value: unknown): value is number[] {
-  return Array.isArray(value) && value.length >= 2 &&
-    typeof value[0] === "number" && Number.isFinite(value[0]) &&
-    typeof value[1] === "number" && Number.isFinite(value[1]);
-}
-
-function centroidOfRing(value: unknown): RingCentroid | null {
-  if (!Array.isArray(value)) return null;
-  const positions = value.filter(isPosition);
-  if (positions.length < 3) return null;
-
-  const unwrapped: [number, number][] = [];
-  for (const position of positions) {
-    let longitude = position[0];
-    const reference = unwrapped.at(-1)?.[0] ?? longitude;
-    while (longitude - reference > 180) longitude -= 360;
-    while (longitude - reference < -180) longitude += 360;
-    unwrapped.push([longitude, position[1]]);
-  }
-
-  let twiceArea = 0;
-  let longitudeSum = 0;
-  let latitudeSum = 0;
-  for (let index = 0; index < unwrapped.length; index += 1) {
-    const [longitude, latitude] = unwrapped[index];
-    const [nextLongitude, nextLatitude] = unwrapped[(index + 1) % unwrapped.length];
-    const cross = longitude * nextLatitude - nextLongitude * latitude;
-    twiceArea += cross;
-    longitudeSum += (longitude + nextLongitude) * cross;
-    latitudeSum += (latitude + nextLatitude) * cross;
-  }
-
-  const area = Math.abs(twiceArea) / 2;
-  if (area > 0.0000001) {
-    const longitude = longitudeSum / (3 * twiceArea);
-    const latitude = latitudeSum / (3 * twiceArea);
-    return {
-      latitude,
-      longitude: ((longitude + 540) % 360) - 180,
-      area,
-    };
-  }
-
-  return {
-    latitude: positions.reduce((sum, position) => sum + position[1], 0) / positions.length,
-    longitude: positions.reduce((sum, position) => sum + position[0], 0) / positions.length,
-    area: 0,
-  };
-}
-
-function outerRings(feature: GeoBoundaryFeature): unknown[] {
-  const geometry = feature.geometry;
-  if (!geometry || !Array.isArray(geometry.coordinates)) return [];
-  if (geometry.type === "Polygon") return [geometry.coordinates[0]];
-  if (geometry.type === "MultiPolygon") {
-    return (geometry.coordinates as unknown[]).flatMap((polygon) =>
-      Array.isArray(polygon) ? [polygon[0]] : []
-    );
-  }
-  return [];
-}
-
-function centroidOfFeature(feature: GeoBoundaryFeature): RingCentroid | null {
-  const parts = outerRings(feature)
-    .map(centroidOfRing)
-    .filter((part): part is RingCentroid => part !== null);
-  if (parts.length === 0) return null;
-
-  const totalArea = parts.reduce((sum, part) => sum + part.area, 0);
-  if (totalArea === 0) {
-    return {
-      latitude: parts.reduce((sum, part) => sum + part.latitude, 0) / parts.length,
-      longitude: parts.reduce((sum, part) => sum + part.longitude, 0) / parts.length,
-      area: 0,
-    };
-  }
-  return {
-    latitude: parts.reduce((sum, part) => sum + part.latitude * part.area, 0) / totalArea,
-    longitude: parts.reduce((sum, part) => sum + part.longitude * part.area, 0) / totalArea,
-    area: totalArea,
-  };
-}
-
-function centroidOfFeatures(features: GeoBoundaryFeature[]): Coordinate | null {
-  const parts = features
-    .map(centroidOfFeature)
-    .filter((part): part is RingCentroid => part !== null);
-  if (parts.length === 0) return null;
-  const totalArea = parts.reduce((sum, part) => sum + part.area, 0);
-  if (totalArea === 0) {
-    return {
-      latitude: parts.reduce((sum, part) => sum + part.latitude, 0) / parts.length,
-      longitude: parts.reduce((sum, part) => sum + part.longitude, 0) / parts.length,
-    };
-  }
-  return {
-    latitude: parts.reduce((sum, part) => sum + part.latitude * part.area, 0) / totalArea,
-    longitude: parts.reduce((sum, part) => sum + part.longitude * part.area, 0) / totalArea,
-  };
-}
-
-function roundCoordinate(value: number) {
-  return Number(value.toFixed(6));
-}
-
-function getFeatureName(feature: GeoBoundaryFeature) {
-  const properties = feature.properties ?? {};
-  const name = properties.shapeName;
-  if (typeof name === "string" && name.trim() && name !== "None") {
-    return name.trim();
-  }
-
-  const fallback = Object.entries(properties).find(
-    ([key, value]) => /name$/i.test(key) && typeof value === "string" && value.trim()
-  )?.[1];
-  return typeof fallback === "string" ? fallback.trim() : "";
-}
-
-function getFeatureCode(
-  feature: GeoBoundaryFeature,
-  iso3: string,
-  level: number,
-  index: number
-) {
-  const properties = feature.properties ?? {};
-  const id = properties.shapeID;
-  if (typeof id === "string" && id.trim()) return id.trim();
-
-  const iso = properties.shapeISO;
-  if (typeof iso === "string" && iso.trim()) return `${iso3}-ADM${level}-${iso.trim()}`;
-  return `${iso3}-ADM${level}-${index + 1}`;
-}
-
-function simplifyGeometryForMap(geometry: GeoBoundaryFeature["geometry"]) {
-  if (!geometry || !Array.isArray(geometry.coordinates)) return geometry;
-  const simplifyRing = (value: unknown): unknown => {
-    if (!Array.isArray(value) || value.length <= 350) return value;
-    const stride = Math.ceil((value.length - 1) / 349);
-    const points = value.filter((_, index) => index % stride === 0);
-    if (points.at(-1) !== value.at(-1)) points.push(value.at(-1));
-    return points;
-  };
-  const simplifyPolygon = (value: unknown): unknown =>
-    Array.isArray(value) ? value.map(simplifyRing) : value;
-
-  return {
-    type: geometry.type,
-    coordinates: geometry.type === "Polygon"
-      ? simplifyPolygon(geometry.coordinates)
-      : geometry.type === "MultiPolygon"
-        ? (geometry.coordinates as unknown[]).map(simplifyPolygon)
-        : geometry.coordinates,
-  };
-}
-
-async function fetchBoundaryLevel(
-  iso3: string,
-  level: number,
-  onMetadata?: (metadata: GeoBoundaryMetadata) => void
-): Promise<BoundaryLevel | null> {
-  const metadataResponse = await fetch(
-    `https://www.geoboundaries.org/api/current/gbOpen/${iso3}/ADM${level}/`,
-    { cache: "no-store", signal: AbortSignal.timeout(30000) }
-  );
-  if (metadataResponse.status === 404) return null;
-  if (!metadataResponse.ok) {
-    throw new Error(`geoBoundaries metadata request failed for ADM${level}.`);
-  }
-
-  const metadata = (await metadataResponse.json()) as GeoBoundaryMetadata;
-  if (metadata.boundaryISO !== iso3) {
-    throw new Error("geoBoundaries returned data for a different country.");
-  }
-  onMetadata?.(metadata);
-  const downloadUrl =
-    metadata.simplifiedGeometryGeoJSON ?? metadata.gjDownloadURL;
-  if (!downloadUrl) {
-    throw new Error(`geoBoundaries has no download URL for ADM${level}.`);
-  }
-
-  const parsedUrl = new URL(downloadUrl);
-  if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "www.geoboundaries.org") {
-    throw new Error("geoBoundaries returned an unsupported download URL.");
-  }
-
-  const fileResponse = await fetch(parsedUrl, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!fileResponse.ok) {
-    throw new Error(`geoBoundaries data download failed for ADM${level}.`);
-  }
-
-  const file = (await fileResponse.json()) as GeoBoundaryFile;
-  const features = file.features ?? [];
-  if (features.length === 0) {
-    throw new Error(`geoBoundaries returned no ADM${level} subdivisions.`);
-  }
-
-  return { level, metadata, features };
-}
-
-function getBoundaryPreview(metadata: GeoBoundaryMetadata, iso3: string) {
-  if (metadata.boundaryISO !== iso3 || !metadata.imagePreview) return null;
-  const preview = new URL(metadata.imagePreview);
-  return preview.protocol === "https:" && preview.hostname === "www.geoboundaries.org"
-    ? preview.toString()
-    : null;
-}
-
+/** Returns the acting Global Admin's user id, or null when not authorized. */
 async function verifySuperuser() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) return false;
-
-  const { data: isSuperuser, error: roleError } = await supabase.rpc(
-    "is_active_superuser"
-  );
-  return !roleError && isSuperuser === true;
+  const auth = await requireSuperuser();
+  return auth.ok ? auth.user.id : null;
 }
 
 export async function getCountryAdministrativeDivisions(countryCode: string) {
@@ -361,6 +119,7 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
     assignedCommuneIds = (communeAssignmentsResult.data ?? []).map((assignment) => assignment.commune_id);
   }
   const subdivisionsById = new Map(subdivisions.map((subdivision) => [subdivision.id, subdivision]));
+  const assignedCommuneIdSet = new Set(assignedCommuneIds);
   const institutionProvinceIds = new Set<number>(assignedProvinceIds);
   for (const communeId of assignedCommuneIds) {
     const provinceId = subdivisionsById.get(communeId)?.province_id;
@@ -371,105 +130,85 @@ export async function getCountryAdministrativeDivisions(countryCode: string) {
     provinces.map((province) => [province.id, province.nom])
   );
 
-  let mapFeatures: { code: string; name: string; geometry: GeoBoundaryFeature["geometry"] }[] = [];
-  let subdivisionMapFeatures: { code: string; name: string; geometry: GeoBoundaryFeature["geometry"] }[] = [];
-  let mapLevel = 1;
+  // Geometry comes from the database first; geoBoundaries is only downloaded
+  // (and cached) when some imported area has no stored geometry.
+  const needsFallback = [...provinces, ...subdivisions].some((area) => !area.geom);
   let mapUnavailable = false;
   let mapPreviewUrl: string | null = null;
-  if (country?.iso3) {
-    try {
-      let boundaries = await fetchBoundaryLevel(country.iso3.trim(), 1, (metadata) => {
-        mapPreviewUrl = getBoundaryPreview(metadata, country.iso3!.trim());
-      });
-      if (!boundaries && country.subdivision_level > 1) {
-        mapLevel = country.subdivision_level;
-        boundaries = await fetchBoundaryLevel(country.iso3.trim(), mapLevel, (metadata) => {
-          mapPreviewUrl = getBoundaryPreview(metadata, country.iso3!.trim());
-        });
-      }
-      if (boundaries) {
-        mapLevel = boundaries.level;
-        mapFeatures = boundaries.features
-          .map((feature, index) => ({
-            code: getFeatureCode(feature, country.iso3!.trim(), boundaries!.level, index),
-            name: getFeatureName(feature),
-            geometry: simplifyGeometryForMap(feature.geometry),
-          }))
-          .filter((feature) => feature.name && feature.geometry?.coordinates);
-      } else {
-        mapUnavailable = true;
-      }
-
-      // Provinces are drawn from ADM1; draw the commune/subdivision borders
-      // from the country's imported administrative level on top of them.
-      if (country.subdivision_level > 1) {
-        const subdivisionBoundaries = await fetchBoundaryLevel(
-          country.iso3.trim(),
-          country.subdivision_level
-        );
-        if (subdivisionBoundaries) {
-          subdivisionMapFeatures = subdivisionBoundaries.features
-            .map((feature, index) => ({
-              code: getFeatureCode(
-                feature,
-                country.iso3!.trim(),
-                subdivisionBoundaries.level,
-                index
-              ),
-              name: getFeatureName(feature),
-              geometry: simplifyGeometryForMap(feature.geometry),
-            }))
-            .filter((feature) => feature.name && feature.geometry?.coordinates);
-        }
-      }
-    } catch {
+  let mapLevel = country?.subdivision_level ?? 1;
+  let provinceIndex: BoundaryIndex | null = null;
+  let subdivisionIndex: BoundaryIndex | null = null;
+  if (needsFallback && country?.iso3) {
+    const boundaries = await loadCountryMapBoundaries(country.iso3.trim(), country.subdivision_level);
+    if (boundaries.ok) {
+      mapPreviewUrl = boundaries.mapPreviewUrl;
+      mapLevel = boundaries.mapLevel;
+      provinceIndex = boundaries.mapFeatures.length ? buildBoundaryIndex(boundaries.mapFeatures) : null;
+      const fallbackSubdivisions = boundaries.subdivisionMapFeatures.length
+        ? boundaries.subdivisionMapFeatures
+        : country.subdivision_level === 1 ? boundaries.mapFeatures : [];
+      subdivisionIndex = fallbackSubdivisions.length ? buildBoundaryIndex(fallbackSubdivisions) : null;
+    } else {
       mapUnavailable = true;
     }
-  } else {
-    mapUnavailable = true;
   }
 
-  const provinceGeometryByCode = new Map(
-    mapFeatures.map((feature) => [feature.code.trim(), feature.geometry])
-  );
-  const subdivisionFeaturesForGeometry = subdivisionMapFeatures.length
-    ? subdivisionMapFeatures
-    : country?.subdivision_level === 1
-      ? mapFeatures
-      : [];
-  const subdivisionGeometryByCode = new Map(
-    subdivisionFeaturesForGeometry.map((feature) => [feature.code.trim(), feature.geometry])
-  );
+  const provinceAreas = provinces.map((province) => ({
+    province,
+    geometry: resolveAreaGeometry({ geom: province.geom, code: province.code, name: province.nom }, provinceIndex),
+  }));
+  const subdivisionAreas = subdivisions.map((subdivision) => ({
+    subdivision,
+    geometry: resolveAreaGeometry(
+      {
+        geom: subdivision.geom,
+        code: subdivision.code,
+        name: subdivision.nom,
+        parentName: subdivision.province_id ? provinceNames.get(subdivision.province_id) : null,
+      },
+      subdivisionIndex
+    ),
+  }));
+  const toMapArea = (code: string, name: string, geometry: MapBoundaryFeature["geometry"] | null) =>
+    geometry ? [{ code: code.trim(), name, geometry }] : [];
+  const provinceMapAreas = provinceAreas.flatMap(({ province, geometry }) => toMapArea(province.code, province.nom, geometry));
+  const subdivisionMapAreas = subdivisionAreas.flatMap(({ subdivision, geometry }) => toMapArea(subdivision.code, subdivision.nom, geometry));
+  // Countries imported at ADM1 only have no provinces: their subdivisions are the first level.
+  const mapFeatures = provinceMapAreas.length ? provinceMapAreas : subdivisionMapAreas;
+  const subdivisionMapFeatures = provinceMapAreas.length ? subdivisionMapAreas : [];
+  if (mapFeatures.length === 0) mapUnavailable = true;
 
   return {
     success: true as const,
-    provinces: provinces.map(({ id, code: provinceCode, nom, country_code, geom, latitude, longitude }) => ({
-      id,
-      code: provinceCode,
-      name: nom,
-      countryCode: country_code.trim(),
-      hasGeometry: Boolean(geom),
-      latitude,
-      longitude,
-      geometry: provinceGeometryByCode.get(provinceCode.trim()) ?? null,
+    provinces: provinceAreas.map(({ province, geometry }) => ({
+      id: province.id,
+      code: province.code,
+      name: province.nom,
+      countryCode: province.country_code.trim(),
+      hasGeometry: Boolean(geometry),
+      latitude: province.latitude,
+      longitude: province.longitude,
     })),
+    // Codes match the map feature codes above (both are the database codes).
     institutionProvinceCodes: provinces
       .filter((province) => institutionProvinceIds.has(province.id))
       .map((province) => province.code.trim()),
     institutionProvinceNames: provinces
       .filter((province) => institutionProvinceIds.has(province.id))
       .map((province) => province.nom),
-    subdivisions: subdivisions.map((subdivision) => ({
+    institutionSubdivisionCodes: subdivisions
+      .filter((subdivision) => assignedCommuneIdSet.has(subdivision.id))
+      .map((subdivision) => subdivision.code.trim()),
+    subdivisions: subdivisionAreas.map(({ subdivision, geometry }) => ({
       id: subdivision.id,
       code: subdivision.code,
       name: subdivision.nom,
       countryCode: subdivision.country_code.trim(),
       provinceId: subdivision.province_id,
       level: subdivision.administrative_level,
-      hasGeometry: Boolean(subdivision.geom),
+      hasGeometry: Boolean(geometry),
       latitude: subdivision.latitude,
       longitude: subdivision.longitude,
-      geometry: subdivisionGeometryByCode.get(subdivision.code.trim()) ?? null,
       provinceName: subdivision.province_id
         ? provinceNames.get(subdivision.province_id) ?? "—"
         : "—",
@@ -528,65 +267,33 @@ export async function getCountryInstitutions(countryCode: string) {
   };
 }
 
+const COUNTRY_ERROR_MESSAGES: Record<string, string> = {
+  COUNTRY_INVALID: "Enter valid country details.",
+  COUNTRY_ALREADY_IMPORTED: "This country already has administrative subdivisions.",
+  COUNTRY_NOT_FOUND: "Country not found.",
+};
+
+function countryErrorMessage(error: { code?: string; message: string }, fallback: string) {
+  if (error.code === "42501") return "Superuser access is required.";
+  for (const [code, message] of Object.entries(COUNTRY_ERROR_MESSAGES)) {
+    if (error.message.includes(code)) return message;
+  }
+  console.error("Country operation failed:", error.code, error.message);
+  return fallback;
+}
+
+type AreaWithShape<T> = T & {
+  geometry: GeoBoundaryFeature["geometry"] | null;
+  center: Coordinate | null;
+};
+
 export async function createCountry(input: CountryInput) {
-  if (!(await verifySuperuser())) {
-    return { success: false, message: "Superuser access is required." };
-  }
+  const auth = await requireSuperuser();
+  if (!auth.ok) return { success: false, message: "Superuser access is required." };
 
-  const code = (input.code ?? "").trim().toUpperCase();
-  const iso3 = (input.iso3 ?? "").trim().toUpperCase();
-  const name = (input.name ?? "").trim();
-  const currency = (input.currency ?? "").trim().toUpperCase();
-  const timezone = (input.timezone ?? "").trim();
-
-  if (
-    !/^[A-Z]{2}$/.test(code) ||
-    !/^[A-Z]{3}$/.test(iso3) ||
-    !name || name.length > 120 ||
-    !/^[A-Z]{3}$/.test(currency) ||
-    !timezone || timezone.length > 80
-  ) {
-    return { success: false, message: "Enter valid country details." };
-  }
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
-  } catch {
-    return { success: false, message: "Enter a valid IANA timezone." };
-  }
-
-  const admin = createAdminClient();
-  const { data: existing, error: lookupError } = await admin
-    .from("countries")
-    .select("code, iso3")
-    .eq("code", code)
-    .maybeSingle();
-
-  if (lookupError) {
-    return { success: false, message: "Could not check the country record." };
-  }
-  const { count: provinceCount, error: provinceCountError } = await admin
-    .from("provinces")
-    .select("id", { count: "exact", head: true })
-    .eq("country_code", code);
-  const { count: communeCount, error: communeCountError } = await admin
-    .from("communes")
-    .select("id", { count: "exact", head: true })
-    .eq("country_code", code);
-
-  if (provinceCountError || communeCountError) {
-    return {
-      success: false,
-      message: "Could not check the country subdivisions. Apply the country migration first.",
-    };
-  }
-  if ((provinceCount ?? 0) > 0 || (communeCount ?? 0) > 0) {
-    return {
-      success: false,
-      message: existing?.iso3
-        ? "This country is already registered with its subdivisions."
-        : "This country already has administrative subdivisions.",
-    };
-  }
+  const parsed = parseCountryInput(input);
+  if (!parsed.ok) return { success: false, message: parsed.message };
+  const { code, iso3, name, currency, timezone } = parsed.value;
 
   let subdivisions: BoundaryLevel;
   let provinces: BoundaryLevel | null;
@@ -600,10 +307,7 @@ export async function createCountry(input: CountryInput) {
       provinces = level1;
     } else {
       if (!level1) {
-        return {
-          success: false,
-          message: "No administrative subdivisions are available for this country.",
-        };
+        return { success: false, message: "No administrative subdivisions are available for this country." };
       }
       subdivisions = level1;
       provinces = null;
@@ -611,10 +315,7 @@ export async function createCountry(input: CountryInput) {
   } catch (error) {
     return {
       success: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Could not retrieve this country's administrative subdivisions.",
+      message: error instanceof Error ? error.message : "Could not retrieve this country's administrative subdivisions.",
     };
   }
 
@@ -622,15 +323,73 @@ export async function createCountry(input: CountryInput) {
     provinces?.features.length ? provinces.features : subdivisions.features
   );
   if (!countryCoordinates) {
+    return { success: false, message: "The boundary data has no valid geometry for calculating the country coordinates." };
+  }
+
+  let provinceRows: { code: string; nom: string; latitude: number; longitude: number }[];
+  let subdivisionRows: {
+    code: string;
+    nom: string;
+    administrative_level: number;
+    latitude: number;
+    longitude: number;
+    province_code: string | null;
+  }[];
+  try {
+    const provinceAreas: AreaWithShape<{ code: string; nom: string }>[] = (provinces?.features ?? []).map((feature, index) => {
+      const centroid = centroidOfFeature(feature);
+      if (!centroid) throw new Error(`Could not calculate coordinates for province ${getFeatureName(feature) || index + 1}.`);
+      return {
+        code: getFeatureCode(feature, iso3, 1, index),
+        nom: getFeatureName(feature),
+        geometry: feature.geometry ?? null,
+        center: centroid,
+      };
+    });
+    if (provinceAreas.some((province) => !province.nom)) {
+      throw new Error("Some province names were missing in the source data.");
+    }
+    const provinceCodes = new Set(provinceAreas.map((province) => province.code));
+    provinceRows = provinceAreas.map(({ code: provinceCode, nom, center }) => ({
+      code: provinceCode,
+      nom,
+      latitude: roundCoordinate(center!.latitude),
+      longitude: roundCoordinate(center!.longitude),
+    }));
+
+    subdivisionRows = subdivisions.features.map((feature, index) => {
+      const centroid = centroidOfFeature(feature);
+      if (!centroid) {
+        throw new Error(`Could not calculate coordinates for subdivision ${getFeatureName(feature) || index + 1}.`);
+      }
+      // geoBoundaries rarely carries a parent id: fall back to the province
+      // whose polygon contains the subdivision centre.
+      const parentCode = feature.properties?.ADM1_ID;
+      const provinceCode = typeof parentCode === "string" && provinceCodes.has(parentCode)
+        ? parentCode
+        : provinceAreas.length ? findParentArea(centroid, provinceAreas)?.code ?? null : null;
+      return {
+        code: getFeatureCode(feature, iso3, subdivisions.level, index),
+        nom: getFeatureName(feature),
+        administrative_level: subdivisions.level,
+        latitude: roundCoordinate(centroid.latitude),
+        longitude: roundCoordinate(centroid.longitude),
+        province_code: provinceCode,
+      };
+    });
+    if (subdivisionRows.some((subdivision) => !subdivision.nom)) {
+      throw new Error("Some subdivision names were missing in the source data.");
+    }
+  } catch (error) {
     return {
       success: false,
-      message: "The boundary data has no valid geometry for calculating the country coordinates.",
+      message: error instanceof Error ? error.message : "Country subdivisions could not be prepared.",
     };
   }
 
-  const createdCountry = !existing;
-  const { error: countryError } = await admin.from("countries").upsert(
-    {
+  // One transaction: country, provinces and subdivisions are saved together or not at all.
+  const { data, error } = await auth.supabase.rpc("import_country_subdivisions", {
+    p_country: {
       code,
       iso3,
       name,
@@ -638,8 +397,7 @@ export async function createCountry(input: CountryInput) {
       timezone,
       latitude: roundCoordinate(countryCoordinates.latitude),
       longitude: roundCoordinate(countryCoordinates.longitude),
-      subdivision_name:
-        subdivisions.metadata.boundaryCanonical ?? "administrative division",
+      subdivision_name: subdivisions.metadata.boundaryCanonical ?? "administrative division",
       subdivision_level: subdivisions.level,
       boundary_source: "geoBoundaries",
       boundary_source_url:
@@ -647,198 +405,148 @@ export async function createCountry(input: CountryInput) {
         subdivisions.metadata.licenseSource ??
         "https://www.geoboundaries.org/",
       boundary_license: subdivisions.metadata.boundaryLicense ?? null,
-      boundary_year: Number.parseInt(
-        subdivisions.metadata.boundaryYearRepresented ?? "",
-        10
-      ) || null,
-      updated_at: new Date().toISOString(),
+      boundary_year: Number.parseInt(subdivisions.metadata.boundaryYearRepresented ?? "", 10) || null,
     },
-    { onConflict: "code" }
-  );
-
-  if (countryError) {
-    return { success: false, message: countryError.message };
+    p_provinces: provinceRows,
+    p_communes: subdivisionRows,
+  });
+  if (error) {
+    return { success: false, message: countryErrorMessage(error, "The country could not be imported. Nothing was saved.") };
   }
 
-  try {
-    const provinceIdByCode = new Map<string, number>();
-    if (provinces) {
-      const provinceRows = provinces.features.map((feature, index) => {
-        const centroid = centroidOfFeature(feature);
-        if (!centroid) {
-          throw new Error(`Could not calculate coordinates for province ${getFeatureName(feature) || index + 1}.`);
-        }
-        return {
-          code: getFeatureCode(feature, iso3, 1, index),
-          nom: getFeatureName(feature),
-          country_code: code,
-          latitude: roundCoordinate(centroid.latitude),
-          longitude: roundCoordinate(centroid.longitude),
-        };
-      });
-      if (provinceRows.some((province) => !province.nom)) {
-        throw new Error("Some province names were missing in the source data.");
-      }
-
-      for (let offset = 0; offset < provinceRows.length; offset += 400) {
-        const { data, error } = await admin
-          .from("provinces")
-          .insert(provinceRows.slice(offset, offset + 400))
-          .select("id, code");
-        if (error || !data) {
-          throw new Error(error?.message ?? "Could not save provinces.");
-        }
-        for (const province of data) provinceIdByCode.set(province.code, province.id);
-      }
-    }
-
-    const subdivisionRows = subdivisions.features.map((feature, index) => {
-      const properties = feature.properties ?? {};
-      const parentCode = properties.ADM1_ID;
-      const centroid = centroidOfFeature(feature);
-      if (!centroid) {
-        throw new Error(`Could not calculate coordinates for subdivision ${getFeatureName(feature) || index + 1}.`);
-      }
-      return {
-        province_id:
-          typeof parentCode === "string"
-            ? provinceIdByCode.get(parentCode) ?? null
-            : null,
-        country_code: code,
-        administrative_level: subdivisions.level,
-        code: getFeatureCode(feature, iso3, subdivisions.level, index),
-        nom: getFeatureName(feature),
-        latitude: roundCoordinate(centroid.latitude),
-        longitude: roundCoordinate(centroid.longitude),
-      };
-    });
-    if (subdivisionRows.some((subdivision) => !subdivision.nom)) {
-      throw new Error("Some subdivision names were missing in the source data.");
-    }
-
-    for (let offset = 0; offset < subdivisionRows.length; offset += 400) {
-      const { error } = await admin
-        .from("communes")
-        .insert(subdivisionRows.slice(offset, offset + 400));
-      if (error) throw new Error(error.message);
-    }
-
-    const { error: countUpdateError } = await admin
-      .from("countries")
-      .update({ subdivision_count: subdivisionRows.length })
-      .eq("code", code);
-    if (countUpdateError) throw new Error(countUpdateError.message);
-  } catch (error) {
-    await admin.from("communes").delete().eq("country_code", code);
-    await admin.from("provinces").delete().eq("country_code", code);
-    if (createdCountry) await admin.from("countries").delete().eq("code", code);
-    return {
-      success: false,
-      message:
-        error instanceof Error
-          ? `${createdCountry ? "Country creation" : "Country update"} could not be completed because subdivision import failed: ${error.message}`
-          : "Country subdivisions could not be imported.",
-    };
-  }
-
+  const imported = data as { provinces?: number; communes?: number; linked?: number } | null;
   revalidatePath("/dashboard/countries");
   revalidatePath("/dashboard/institutions/new");
-
   return {
     success: true,
-    message: `${name}: ${subdivisions.features.length} subdivisions imported and country, province, and subdivision centre coordinates saved automatically.`,
+    message: `${name}: ${imported?.communes ?? subdivisionRows.length} subdivisions and ${imported?.provinces ?? provinceRows.length} provinces imported` +
+      (provinceRows.length ? `, ${imported?.linked ?? 0} subdivisions linked to their province.` : "."),
   };
 }
 
-export async function generateCountryCoordinates(countryCode: string) {
-  if (!(await verifySuperuser())) {
-    return { success: false, message: "Superuser access is required." };
+async function loadCountryAreas<T>(
+  table: "provinces" | "communes",
+  columns: string,
+  countryCode: string
+): Promise<T[] | null> {
+  const admin = createAdminClient();
+  const rows: T[] = [];
+  const pageSize = 1000;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await admin
+      .from(table)
+      .select(columns)
+      .eq("country_code", countryCode)
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error) return null;
+    rows.push(...((data ?? []) as T[]));
+    if (!data || data.length < pageSize) break;
   }
+  return rows;
+}
+
+/**
+ * Recalculates country, province and subdivision centres and links
+ * subdivisions that have no province yet. Works for countries imported from
+ * geoBoundaries (matched by id) and for countries whose areas carry their own
+ * geometry and ISO codes (e.g. "CD-KN"), which previously never matched.
+ */
+export async function generateCountryCoordinates(countryCode: string) {
+  const auth = await requireSuperuser();
+  if (!auth.ok) return { success: false, message: "Superuser access is required." };
 
   const code = countryCode?.trim().toUpperCase() ?? "";
-  if (!/^[A-Z]{2}$/.test(code)) {
-    return { success: false, message: "Select a valid country." };
-  }
+  if (!/^[A-Z]{2}$/.test(code)) return { success: false, message: "Select a valid country." };
 
-  const admin = createAdminClient();
+  const admin = createAdminClient(auth.user.id);
   const { data: country, error: countryError } = await admin
     .from("countries")
-    .select("iso3, name")
+    .select("iso3, name, subdivision_level")
     .eq("code", code)
     .maybeSingle();
-  if (countryError || !country?.iso3) {
-    return { success: false, message: "Country not found or its ISO3 code is missing." };
+  if (countryError || !country) return { success: false, message: "Country not found." };
+
+  type ProvinceRow = { id: number; code: string; nom: string; geom: unknown };
+  type CommuneRow = ProvinceRow & { province_id: number | null };
+  const [provinces, communes] = await Promise.all([
+    loadCountryAreas<ProvinceRow>("provinces", "id, code, nom, geom", code),
+    loadCountryAreas<CommuneRow>("communes", "id, code, nom, geom, province_id", code),
+  ]);
+  if (!provinces || !communes) return { success: false, message: "Could not load this country's administrative areas." };
+
+  let provinceIndex: BoundaryIndex | null = null;
+  let subdivisionIndex: BoundaryIndex | null = null;
+  if ([...provinces, ...communes].some((area) => !area.geom)) {
+    if (!country.iso3) return { success: false, message: "This country has no ISO3 code to download its boundaries." };
+    const boundaries = await loadCountryMapBoundaries(country.iso3.trim(), country.subdivision_level);
+    if (!boundaries.ok) return { success: false, message: "Could not retrieve this country's boundaries. Please retry." };
+    provinceIndex = boundaries.mapFeatures.length ? buildBoundaryIndex(boundaries.mapFeatures) : null;
+    const fallbackSubdivisions = boundaries.subdivisionMapFeatures.length
+      ? boundaries.subdivisionMapFeatures
+      : country.subdivision_level === 1 ? boundaries.mapFeatures : [];
+    subdivisionIndex = fallbackSubdivisions.length ? buildBoundaryIndex(fallbackSubdivisions) : null;
   }
 
-  let level1: BoundaryLevel | null;
-  let level2: BoundaryLevel | null;
-  try {
-    [level1, level2] = await Promise.all([
-      fetchBoundaryLevel(country.iso3.trim(), 1),
-      fetchBoundaryLevel(country.iso3.trim(), 2),
-    ]);
-  } catch (error) {
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Could not retrieve country boundaries.",
-    };
-  }
+  const withShape = <T extends { geometry: GeoBoundaryFeature["geometry"] | null }>(area: T) => ({
+    ...area,
+    center: area.geometry ? centroidOfFeature({ geometry: area.geometry }) : null,
+  });
+  const provinceAreas = provinces.map((province) => withShape({
+    id: province.id,
+    geometry: resolveAreaGeometry({ geom: province.geom, code: province.code, name: province.nom }, provinceIndex),
+  }));
+  const provinceNameById = new Map(provinces.map((province) => [province.id, province.nom]));
+  const communeAreas = communes.map((commune) => withShape({
+    id: commune.id,
+    provinceId: commune.province_id,
+    geometry: resolveAreaGeometry(
+      {
+        geom: commune.geom,
+        code: commune.code,
+        name: commune.nom,
+        parentName: commune.province_id ? provinceNameById.get(commune.province_id) : null,
+      },
+      subdivisionIndex
+    ),
+  }));
 
-  const subdivisions = level2 ?? level1;
-  if (!subdivisions) {
-    return { success: false, message: "No administrative boundaries are available for this country." };
-  }
-  const countryCenter = centroidOfFeatures(
-    level1?.features.length ? level1.features : subdivisions.features
-  );
+  const shaped = (areas: { geometry: GeoBoundaryFeature["geometry"] | null }[]) =>
+    areas.filter((area) => area.geometry).map((area) => ({ geometry: area.geometry! }));
+  const countryCenter = centroidOfFeatures(shaped(provinceAreas)) ?? centroidOfFeatures(shaped(communeAreas));
   if (!countryCenter) {
-    return { success: false, message: "Could not calculate the country coordinates from its boundaries." };
+    return { success: false, message: "No geometry is available to calculate this country's coordinates." };
   }
 
-  const mapCoordinates = (features: GeoBoundaryFeature[], level: number) => {
-    return features.map((feature, index) => {
-      const centroid = centroidOfFeature(feature);
-      if (!centroid) {
-        throw new Error(`Could not calculate coordinates for ${getFeatureName(feature) || `ADM${level} area ${index + 1}`}.`);
-      }
-      return {
-        code: getFeatureCode(feature, country.iso3!.trim(), level, index),
-        latitude: roundCoordinate(centroid.latitude),
-        longitude: roundCoordinate(centroid.longitude),
-      };
-    });
-  };
-
-  let provinceCoordinates: ReturnType<typeof mapCoordinates> = [];
-  let subdivisionCoordinates: ReturnType<typeof mapCoordinates>;
-  try {
-    if (level1 && level2) provinceCoordinates = mapCoordinates(level1.features, 1);
-    subdivisionCoordinates = mapCoordinates(subdivisions.features, subdivisions.level);
-  } catch (error) {
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Could not calculate subdivision coordinates.",
-    };
-  }
-
-  const { data, error } = await admin.rpc("apply_country_coordinate_centroids", {
+  const parentCandidates = provinceAreas.filter((province) => province.geometry || province.center);
+  const { data, error } = await auth.supabase.rpc("refresh_country_administrative_data", {
     p_country_code: code,
     p_country_latitude: roundCoordinate(countryCenter.latitude),
     p_country_longitude: roundCoordinate(countryCenter.longitude),
-    p_provinces: provinceCoordinates,
-    p_communes: subdivisionCoordinates,
+    p_provinces: provinceAreas.flatMap((province) => province.center
+      ? [{ id: province.id, latitude: roundCoordinate(province.center.latitude), longitude: roundCoordinate(province.center.longitude) }]
+      : []),
+    p_communes: communeAreas.flatMap((commune) => commune.center
+      ? [{
+          id: commune.id,
+          latitude: roundCoordinate(commune.center.latitude),
+          longitude: roundCoordinate(commune.center.longitude),
+          province_id: commune.provinceId ?? (parentCandidates.length ? findParentArea(commune.center, parentCandidates)?.id ?? null : null),
+        }]
+      : []),
   });
   if (error) {
-    return {
-      success: false,
-      message: `Could not save coordinates: ${error.message}. Apply the administrative-coordinates migration in Supabase.`,
-    };
+    return { success: false, message: countryErrorMessage(error, "Could not save the coordinates. Nothing was changed.") };
   }
 
-  const updated = data as { countries?: number; provinces?: number; communes?: number } | null;
+  const updated = data as { provinces?: number; communes?: number; linked?: number } | null;
+  const missing = provinceAreas.filter((area) => !area.center).length + communeAreas.filter((area) => !area.center).length;
   revalidatePath("/dashboard/countries");
+  revalidatePath("/dashboard/institutions");
   return {
     success: true,
-    message: `${country.name}: saved coordinates for ${updated?.countries ?? 0} country, ${updated?.provinces ?? 0} provinces, and ${updated?.communes ?? 0} subdivisions.`,
+    message: `${country.name}: updated ${updated?.provinces ?? 0} provinces and ${updated?.communes ?? 0} subdivisions` +
+      (updated?.linked ? `, linked ${updated.linked} subdivisions to their province` : "") +
+      (missing ? `; ${missing} area(s) have no geometry and were left unchanged.` : "."),
   };
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
-import { getCountryCommunes } from "../actions";
+import { getCountryCommunes } from "../geography-actions";
 
 type CommuneOption = {
   id: number;

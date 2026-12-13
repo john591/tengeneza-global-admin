@@ -2,7 +2,7 @@
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 
-import { createClient } from "@/lib/supabase/server";
+import { requireSuperuser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 import InstitutionUsersManager, { type InstitutionInvitation, type InstitutionUser } from "./components/institution-users-manager";
@@ -16,24 +16,8 @@ export default async function InstitutionUsersPage({
 }: PageProps) {
   const { id } = await params;
 
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    redirect("/login");
-  }
-
-  const { data: isSuperuser } = await supabase.rpc(
-    "is_active_superuser"
-  );
-
-  if (isSuperuser !== true) {
-    redirect("/dashboard");
-  }
-
+  const auth = await requireSuperuser();
+  if (!auth.ok) redirect(auth.reason === "unauthenticated" ? "/login" : "/dashboard");
   const admin = createAdminClient();
 
   const { data: organization, error } = await admin

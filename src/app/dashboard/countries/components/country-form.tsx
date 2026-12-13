@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { createCountry } from "../actions";
+import { createCountryFromOcha } from "../ocha-actions";
 
 export default function CountryForm() {
   const [code, setCode] = useState("");
@@ -11,15 +12,20 @@ export default function CountryForm() {
   const [timezone, setTimezone] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [succeeded, setSucceeded] = useState(false);
+  const [source, setSource] = useState<"ocha" | "geoboundaries">("ocha");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
+    setSucceeded(false);
     setMessage("Saving country and importing subdivisions...");
 
     try {
-      const result = await createCountry({ code, iso3, name, currency, timezone });
+      const input = { code, iso3, name, currency, timezone };
+      const result = source === "ocha" ? await createCountryFromOcha(input) : await createCountry(input);
       setMessage(result.message);
+      setSucceeded(result.success);
       if (result.success) {
         setCode("");
         setIso3("");
@@ -39,7 +45,7 @@ export default function CountryForm() {
       <div className="mb-5">
         <h2 className="text-lg font-semibold text-slate-900">Add a country</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Country, province, and subdivision centre coordinates are calculated automatically from the imported geoBoundaries.
+          Provinces, subdivisions, their boundaries and centre coordinates are imported automatically.
         </p>
       </div>
 
@@ -111,11 +117,31 @@ export default function CountryForm() {
           </label>
         </div>
 
+        <fieldset>
+          <legend className="text-sm font-medium text-slate-700">Boundary source</legend>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${source === "ocha" ? "border-teal-600 bg-teal-50" : "border-slate-300"}`}>
+              <input type="radio" name="source" value="ocha" checked={source === "ocha"} onChange={() => setSource("ocha")} className="mt-0.5" />
+              <span>
+                <span className="font-semibold text-slate-900">OCHA COD-AB (recommended)</span>
+                <span className="mt-0.5 block text-xs text-slate-500">Official UN boundaries with explicit province links and stored geometry.</span>
+              </span>
+            </label>
+            <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${source === "geoboundaries" ? "border-teal-600 bg-teal-50" : "border-slate-300"}`}>
+              <input type="radio" name="source" value="geoboundaries" checked={source === "geoboundaries"} onChange={() => setSource("geoboundaries")} className="mt-0.5" />
+              <span>
+                <span className="font-semibold text-slate-900">geoBoundaries</span>
+                <span className="mt-0.5 block text-xs text-slate-500">Fallback for countries OCHA does not cover. Province links are inferred from positions.</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
         {message && (
           <p
-            role={message.startsWith("Saving") ? "status" : "alert"}
+            role={message.startsWith("Saving") || succeeded ? "status" : "alert"}
             className={`rounded-lg p-3 text-sm ${
-              message.includes("successfully")
+              succeeded
                 ? "bg-emerald-50 text-emerald-800"
                 : message.startsWith("Saving")
                   ? "bg-slate-50 text-slate-700"

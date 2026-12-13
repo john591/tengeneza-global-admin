@@ -1,241 +1,72 @@
-
-"use client";
 import Image from "next/image";
-import { createClient } from "@/lib/supabase/client";
-import { useRouter } from "next/navigation";
+import { Suspense } from "react";
+import { ShieldCheck } from "lucide-react";
 
-import { useState } from "react";
+import LoginForm from "./login-form";
 
-export default function SuperuserLogin() {
-  const router = useRouter();
-  const supabase = createClient();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+const ERRORS: Record<string, string> = {
+  unauthorized: "This account is not an active Global Admin. Sign in with an authorized account.",
+};
 
-  async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setLoading(true);
-    setError("");
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-    try {
-      const { data, error: authError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
+/** Reads ?error= at request time; the rest of the page stays prerendered. */
+async function LoginFormWithError({ searchParams }: { searchParams: SearchParams }) {
+  const { error } = await searchParams;
+  return <LoginForm initialError={ERRORS[Array.isArray(error) ? error[0] : error ?? ""] ?? ""} />;
+}
 
-      if (authError) {
-        throw new Error("Email ou mot de passe incorrect.");
-      }
-
-      if (!data.user) {
-        throw new Error("Impossible de vérifier votre identité.");
-      }
-
-      const { data: isSuperuser, error: roleError } = await supabase.rpc(
-        "is_active_superuser"
-      );
-
-      if (roleError) {
-        await supabase.auth.signOut();
-        throw new Error(
-          "Impossible de vérifier vos autorisations. Contactez l'administrateur."
-        );
-      }
-
-      if (isSuperuser !== true) {
-        await supabase.auth.signOut();
-        throw new Error(
-          "Accès refusé. Ce compte n'est pas autorisé à accéder au Global Admin."
-        );
-      }
-
-      router.replace("/dashboard");
-      router.refresh();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Une erreur inattendue est survenue."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
-
+export default function LoginPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <main className="min-h-screen bg-slate-950 flex items-center justify-center px-6 py-12">
-      <div className="grid w-full max-w-6xl overflow-hidden rounded-3xl bg-white shadow-2xl lg:grid-cols-2">
+    <main className="flex min-h-screen bg-white">
+      <section className="relative hidden w-[46%] max-w-[640px] flex-col justify-between overflow-hidden bg-brand-navy p-12 text-white lg:flex">
+        <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-teal-500/20 blur-3xl" aria-hidden />
+        <div className="pointer-events-none absolute -bottom-40 -left-24 h-96 w-96 rounded-full bg-teal-400/10 blur-3xl" aria-hidden />
 
-        {/* Left panel */}
-        <section className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-slate-900 via-[#123B50] to-[#167D83] p-12 text-white">
-          <div>
-              <div className="flex items-center gap-3">
-              <Image
-                src="/tengeneza-logo-round.svg"
-                alt="Tengeneza"
-                width={56}
-                height={56}
-                className="h-14 w-14 rounded-full"
-                priority
-              />
-              <div>
-                <h1 className="text-2xl font-bold tracking-wide">
-                  TENGENEZA
-                </h1>
-                <p className="text-xs tracking-[0.25em] text-teal-200">
-                  GLOBAL ADMINISTRATION
-                </p>
-              </div>
-            </div>
+        <div className="relative flex items-center gap-3">
+          <Image src="/tengeneza-logo-round.svg" alt="" width={44} height={44} className="h-11 w-11 rounded-full" priority />
+          <div className="leading-tight">
+            <p className="text-lg font-semibold tracking-wide">Tengeneza</p>
+            <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-teal-300">Global Admin</p>
+          </div>
+        </div>
 
-            <div className="mt-28">
-              <p className="mb-4 text-sm font-semibold uppercase tracking-[0.25em] text-teal-200">
-                Smart Cities. Better Roads.
-              </p>
-              <h2 className="max-w-md text-4xl font-bold leading-tight">
-                Building smarter infrastructure through technology.
-              </h2>
-              <p className="mt-6 max-w-md leading-7 text-slate-300">
-                A centralized platform to manage institutions, users,
-                contracts and intelligent road infrastructure solutions.
-              </p>
+        <div className="relative">
+          <p className="text-sm font-medium text-teal-300">Smart cities. Better roads.</p>
+          <h1 className="mt-4 max-w-md text-4xl font-semibold leading-tight tracking-tight">The control center of the Tengeneza platform.</h1>
+          <p className="mt-5 max-w-md leading-7 text-slate-300">
+            Onboard institutions, define where they operate, and manage who has access — with every change recorded.
+          </p>
+        </div>
+
+        <p className="relative text-sm text-slate-400">© Tengeneza</p>
+      </section>
+
+      <section className="flex flex-1 items-center justify-center px-6 py-12 sm:px-12">
+        <div className="w-full max-w-sm">
+          <div className="mb-10 flex items-center gap-3 lg:hidden">
+            <Image src="/tengeneza-logo-round.svg" alt="" width={40} height={40} className="h-10 w-10 rounded-full" priority />
+            <div className="leading-tight">
+              <p className="font-semibold tracking-wide text-slate-900">Tengeneza</p>
+              <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-teal-700">Global Admin</p>
             </div>
           </div>
 
-          <div className="border-t border-white/20 pt-6 text-sm text-slate-300">
-            © 2026 Tengeneza. All rights reserved.
-          </div>
-        </section>
+          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Sign in</h2>
+          <p className="mt-1.5 text-sm text-slate-500">Use your Global Admin account.</p>
 
-        {/* Login panel */}
-        <section className="flex flex-col justify-center px-8 py-14 sm:px-14 lg:px-16">
-          <div className="mx-auto w-full max-w-md">
-            <div className="mb-10 lg:hidden">
-              <Image
-                src="/tengeneza-logo-round.svg"
-                alt="Tengeneza"
-                width={48}
-                height={48}
-                className="mb-3 h-12 w-12 rounded-full"
-                priority
-              />
-              <h1 className="text-2xl font-bold text-[#123B50]">
-                TENGENEZA
-              </h1>
-              <p className="text-xs tracking-widest text-slate-500">
-                GLOBAL ADMINISTRATION
-              </p>
-            </div>
+          <Suspense fallback={<LoginForm initialError="" />}>
+            <LoginFormWithError searchParams={searchParams} />
+          </Suspense>
 
-            <div className="mb-8">
-              <div className="mb-5 inline-flex rounded-xl bg-teal-50 p-3 text-2xl">
-                🔐
-              </div>
-              <h2 className="text-3xl font-bold text-slate-900">
-                Welcome back
-              </h2>
-              <p className="mt-2 text-sm text-slate-500">
-                Sign in to access the Tengeneza Superuser Portal.
-              </p>
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-6">
-              <div>
-                <label
-                  htmlFor="email"
-                  className="mb-2 block text-sm font-semibold text-slate-700"
-                >
-                  Email address
-                </label>
-                <input
-                  id="email"
-                  type="email"
-                  required
-                  autoComplete="username"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@tengeneza.com"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-600/10"
-                />
-              </div>
-
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <label
-                    htmlFor="password"
-                    className="text-sm font-semibold text-slate-700"
-                  >
-                    Password
-                  </label>
-                  <a
-                    href="/forgot-password"
-                    className="text-xs font-semibold text-teal-700 hover:text-teal-900"
-                  >
-                    Forgot password?
-                  </a>
-                </div>
-
-                <div className="relative">
-                  <input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 pr-20 text-sm outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-600/10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-teal-700"
-                  >
-                    {showPassword ? "Hide" : "Show"}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full rounded-xl bg-[#123B50] px-5 py-4 text-sm font-semibold text-white shadow-lg shadow-slate-900/10 transition hover:bg-[#167D83] focus:outline-none focus:ring-4 focus:ring-teal-600/20"
-              >
-                {loading ? "Signing in..." : "Sign in securely"}
-              </button>
-
-              {error && (
-                <p
-                  role="alert"
-                  className="rounded-lg bg-red-50 p-3 text-sm text-red-800"
-                >
-                  {error}
-                </p>
-              )}
-            </form>
-
-            <div className="mt-10 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <span className="text-lg">🛡️</span>
-              <div>
-                <p className="text-xs font-semibold text-slate-700">
-                  Protected administration area
-                </p>
-                <p className="mt-1 text-xs leading-5 text-slate-500">
-                  Authorized Superusers only. All access attempts will be
-                  subject to security controls and audit logging.
-                </p>
-              </div>
-            </div>
-
-            <p className="mt-8 text-center text-xs text-slate-400">
-              Tengeneza Global Administration Platform
+          <div className="mt-10 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <ShieldCheck size={18} aria-hidden className="mt-0.5 shrink-0 text-teal-700" />
+            <p className="text-xs leading-5 text-slate-600">
+              <span className="font-semibold text-slate-800">Restricted area.</span> Only active Global Admins can sign in. Access is logged.
             </p>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </main>
   );
 }

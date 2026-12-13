@@ -1,30 +1,37 @@
 "use client";
 
-import type { Map as MapboxMap } from "mapbox-gl/esm";
-import type { GeoJSONSource } from "mapbox-gl/esm";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { GeoJSONSource, Map as MapboxMap, Popup } from "mapbox-gl/esm";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MAPBOX_STYLE } from "@/lib/mapbox";
+import {
+  FALLBACK_STATUS_COLOR,
+  STATUS_COLORS,
+  type CoverageArea,
+  type InstitutionMarker,
+} from "@/lib/institutions/map-types";
+import { loadInstitutionCoverage } from "../map-actions";
 
-type InstitutionMarker = {
-  id: string;
-  name: string;
-  countryName: string;
-  latitude: number;
-  longitude: number;
-  locationSource: "exact" | "commune" | "province" | "country";
-};
-
-type CoverageArea = {
-  id: string;
-  name: string;
-  countryName: string;
-  kind: "province" | "commune";
-  geometry: unknown;
-};
+/** Up to this many institutions, coverage polygons load automatically. */
+const AUTO_COVERAGE_LIMIT = 20;
+const COVERAGE_BATCH_SIZE = 50;
 
 type Position = [number, number];
 type PolygonGeometry =
   | { type: "Polygon"; coordinates: Position[][] }
   | { type: "MultiPolygon"; coordinates: Position[][][] };
+
+type MapboxModule = typeof import("mapbox-gl/esm");
+type RenderedFeature = {
+  properties?: Record<string, unknown> | null;
+  geometry: { coordinates: [number, number] };
+};
+
+const STATUS_COLOR_EXPRESSION = [
+  "match",
+  ["get", "status"],
+  ...Object.entries(STATUS_COLORS).flat(),
+  FALLBACK_STATUS_COLOR,
+] as never;
 
 function normalizeGeometry(value: unknown): PolygonGeometry | null {
   let geometry = value;
@@ -58,41 +65,157 @@ function normalizeGeometry(value: unknown): PolygonGeometry | null {
   return null;
 }
 
+function isValidCoordinate(institution: InstitutionMarker) {
+  return Number.isFinite(institution.latitude) && Number.isFinite(institution.longitude) &&
+    institution.latitude >= -90 && institution.latitude <= 90 &&
+    institution.longitude >= -180 && institution.longitude <= 180;
+}
+
+function buildPopupContent(institution: InstitutionMarker) {
+  const content = document.createElement("div");
+  const title = document.createElement("strong");
+  title.textContent = institution.name;
+  const country = document.createElement("div");
+  country.textContent = institution.countryName;
+  const status = document.createElement("div");
+  status.textContent = `Status: ${institution.status}`;
+  status.style.cssText = `color:${STATUS_COLORS[institution.status] ?? FALLBACK_STATUS_COLOR};font-weight:600`;
+  const accuracy = document.createElement("div");
+  accuracy.textContent = institution.locationSource === "exact"
+    ? "Exact saved location"
+    : `Approximate ${institution.locationSource} center`;
+  accuracy.style.cssText = institution.locationSource === "exact"
+    ? "color:#047857;font-weight:600"
+    : "color:#0369a1;font-weight:600";
+  const coordinates = document.createElement("div");
+  coordinates.textContent = `${institution.latitude.toFixed(5)}, ${institution.longitude.toFixed(5)}`;
+  const link = document.createElement("a");
+  link.href = `/dashboard/institutions/${encodeURIComponent(institution.id)}`;
+  link.textContent = "View institution";
+  link.className = "mt-2 inline-block font-medium text-teal-700 underline";
+  content.append(title, country, status, accuracy, coordinates, link);
+  return content;
+}
+
 export default function MapboxInstitutionMap({
   accessToken,
   institutions,
-  coverage,
 }: {
   accessToken: string;
   institutions: InstitutionMarker[];
-  coverage: CoverageArea[];
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const mapboxRef = useRef<MapboxModule | null>(null);
+  const popupRef = useRef<Popup | null>(null);
+  const requestedCoverageRef = useRef<Set<string>>(new Set());
   const [map, setMap] = useState<MapboxMap | null>(null);
   const [error, setError] = useState("");
+  const [coverageError, setCoverageError] = useState("");
   const [ready, setReady] = useState(false);
+  const [selectedId, setSelectedId] = useState("");
+  const [coverageById, setCoverageById] = useState<Record<string, CoverageArea[]>>({});
+  const [loadingCoverage, setLoadingCoverage] = useState(false);
+
+  const validInstitutions = useMemo(
+    () => institutions
+      .map((institution) => ({
+        ...institution,
+        latitude: Number(institution.latitude),
+        longitude: Number(institution.longitude),
+      }))
+      .filter(isValidCoordinate),
+    [institutions]
+  );
+  const invalidCount = institutions.length - validInstitutions.length;
+  // Changes only when the set of placed institutions (or a position) changes.
+  const institutionsKey = useMemo(
+    () => validInstitutions.map((item) => `${item.id}:${item.latitude}:${item.longitude}`).join("|"),
+    [validInstitutions]
+  );
+  const institutionsRef = useRef(validInstitutions);
+  useEffect(() => {
+    institutionsRef.current = validInstitutions;
+  }, [validInstitutions]);
+
+  const institutionData = useMemo(() => ({
+    type: "FeatureCollection" as const,
+    features: validInstitutions.map((institution) => ({
+      type: "Feature" as const,
+      properties: {
+        id: institution.id,
+        name: institution.name,
+        status: institution.status,
+      },
+      geometry: { type: "Point" as const, coordinates: [institution.longitude, institution.latitude] },
+    })),
+  }), [validInstitutions]);
+
   const coverageData = useMemo(() => {
     const seen = new Set<string>();
     return {
       type: "FeatureCollection" as const,
-      features: coverage.flatMap((area) => {
+      features: Object.values(coverageById).flat().flatMap((area) => {
         if (seen.has(area.id)) return [];
         seen.add(area.id);
         const geometry = normalizeGeometry(area.geometry);
         if (!geometry) return [];
         return [{
           type: "Feature" as const,
-          id: area.id,
-          properties: {
-            name: area.name,
-            countryName: area.countryName,
-            kind: area.kind,
-          },
+          properties: { name: area.name, countryName: area.countryName, kind: area.kind },
           geometry,
         }];
       }),
     };
-  }, [coverage]);
+  }, [coverageById]);
+
+  const loadCoverage = useCallback(async (ids: string[]) => {
+    const pending = ids.filter((id) => !requestedCoverageRef.current.has(id));
+    if (pending.length === 0) return;
+    pending.forEach((id) => requestedCoverageRef.current.add(id));
+    setLoadingCoverage(true);
+    setCoverageError("");
+    try {
+      for (let index = 0; index < pending.length; index += COVERAGE_BATCH_SIZE) {
+        const batch = pending.slice(index, index + COVERAGE_BATCH_SIZE);
+        const result = await loadInstitutionCoverage(batch);
+        if (!result.success) {
+          batch.forEach((id) => requestedCoverageRef.current.delete(id));
+          setCoverageError(result.message);
+          continue;
+        }
+        setCoverageById((current) => ({ ...current, ...result.coverage }));
+      }
+    } catch {
+      pending.forEach((id) => requestedCoverageRef.current.delete(id));
+      setCoverageError("Could not load coverage areas.");
+    } finally {
+      setLoadingCoverage(false);
+    }
+  }, []);
+
+  // Small deployments show every coverage area straight away.
+  useEffect(() => {
+    if (validInstitutions.length > 0 && validInstitutions.length <= AUTO_COVERAGE_LIMIT) {
+      void loadCoverage(validInstitutions.map((institution) => institution.id));
+    }
+  }, [institutionsKey, loadCoverage, validInstitutions]);
+
+  const openInstitution = useCallback((id: string) => {
+    const institution = institutionsRef.current.find((item) => item.id === id);
+    const mapboxgl = mapboxRef.current;
+    if (!institution || !map || !mapboxgl) return;
+    popupRef.current?.remove();
+    popupRef.current = new mapboxgl.Popup({ offset: 14 })
+      .setLngLat([institution.longitude, institution.latitude])
+      .setDOMContent(buildPopupContent(institution))
+      .addTo(map);
+    map.easeTo({
+      center: [institution.longitude, institution.latitude],
+      zoom: Math.max(map.getZoom(), 5),
+    });
+    setSelectedId(id);
+    void loadCoverage([id]);
+  }, [loadCoverage, map]);
 
   useEffect(() => {
     if (!accessToken || !containerRef.current) return;
@@ -110,11 +233,12 @@ export default function MapboxInstitutionMap({
           setError("Mapbox requires WebGL. Enable hardware acceleration in your browser and reload the page.");
           return;
         }
+        mapboxRef.current = mapboxgl;
 
         const createdMap = new mapboxgl.Map({
           accessToken,
           container: containerRef.current,
-          style: "mapbox://styles/mapbox/standard",
+          style: MAPBOX_STYLE,
           center: [20, 0],
           zoom: 1.2,
           attributionControl: true,
@@ -139,30 +263,37 @@ export default function MapboxInstitutionMap({
     void initializeMap();
     return () => {
       cancelled = true;
+      popupRef.current?.remove();
+      popupRef.current = null;
       mapInstance?.remove();
     };
   }, [accessToken]);
 
+  // Sources and layers: coverage polygons below clustered institution points.
   useEffect(() => {
     if (!map || !ready) return;
     let cancelled = false;
 
-    const ensureCoverageLayers = () => {
+    const ensureLayers = () => {
       if (cancelled) return;
-
       try {
-        // Mapbox temporarily clears its Style while a style is loading or
-        // being replaced. getSource/getLayer dereference that Style internally,
-        // so only access them after the style reports itself ready.
+        // Mapbox clears its Style while it is loading or being replaced, so
+        // only touch sources/layers once the style reports itself ready.
         if (!map.isStyleLoaded() || !map.getStyle()) return;
 
-        const source = map.getSource("institution-coverage") as GeoJSONSource | undefined;
-        if (source) {
-          source.setData(coverageData as never);
-        } else {
-          map.addSource("institution-coverage", {
+        const coverageSource = map.getSource("institution-coverage") as GeoJSONSource | undefined;
+        if (coverageSource) coverageSource.setData(coverageData as never);
+        else map.addSource("institution-coverage", { type: "geojson", data: coverageData as never });
+
+        const pointSource = map.getSource("institutions") as GeoJSONSource | undefined;
+        if (pointSource) pointSource.setData(institutionData as never);
+        else {
+          map.addSource("institutions", {
             type: "geojson",
-            data: coverageData as never,
+            data: institutionData as never,
+            cluster: true,
+            clusterMaxZoom: 8,
+            clusterRadius: 48,
           });
         }
 
@@ -190,130 +321,113 @@ export default function MapboxInstitutionMap({
             },
           });
         }
+        if (!map.getLayer("institution-clusters")) {
+          map.addLayer({
+            id: "institution-clusters",
+            type: "circle",
+            source: "institutions",
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": ["step", ["get", "point_count"], "#0f766e", 10, "#115e59", 50, "#134e4a"],
+              "circle-radius": ["step", ["get", "point_count"], 16, 10, 20, 50, 26],
+              "circle-stroke-width": 3,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+        }
+        if (!map.getLayer("institution-cluster-count")) {
+          map.addLayer({
+            id: "institution-cluster-count",
+            type: "symbol",
+            source: "institutions",
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["get", "point_count_abbreviated"],
+              "text-font": ["DIN Pro Medium", "Arial Unicode MS Regular"],
+              "text-size": 13,
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+        }
+        if (!map.getLayer("institution-point")) {
+          map.addLayer({
+            id: "institution-point",
+            type: "circle",
+            source: "institutions",
+            filter: ["!", ["has", "point_count"]],
+            paint: {
+              "circle-color": STATUS_COLOR_EXPRESSION,
+              "circle-radius": 9,
+              "circle-stroke-width": 3,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+        }
       } catch {
-        // A style can be replaced between its readiness check and a Mapbox
-        // operation. Its next style.load event retries source/layer setup.
+        // The style can be replaced between the readiness check and a Mapbox
+        // call; the next style.load event retries the setup.
       }
     };
 
-    map.on("style.load", ensureCoverageLayers);
-    ensureCoverageLayers();
-
+    map.on("style.load", ensureLayers);
+    ensureLayers();
     return () => {
       cancelled = true;
-      map.off("style.load", ensureCoverageLayers);
+      map.off("style.load", ensureLayers);
     };
-  }, [coverageData, map, ready]);
+  }, [coverageData, institutionData, map, ready]);
 
+  // Interaction: cluster zoom, institution popup, pointer cursor.
   useEffect(() => {
     if (!map || !ready) return;
-    const currentMap = map;
-    let cancelled = false;
-    let markersAdded = false;
-    const markers: { remove: () => void }[] = [];
-    const normalizedInstitutions = institutions.map((institution) => ({
-      ...institution,
-      latitude: Number(institution.latitude),
-      longitude: Number(institution.longitude),
-    }));
-    const validInstitutions = normalizedInstitutions.filter((institution) =>
-      Number.isFinite(institution.latitude) &&
-      Number.isFinite(institution.longitude) &&
-      institution.latitude >= -90 && institution.latitude <= 90 &&
-      institution.longitude >= -180 && institution.longitude <= 180
-    );
-    const invalidCount = institutions.length - validInstitutions.length;
 
-    async function updateMarkers() {
-      if (cancelled || markersAdded) return;
-      try {
-        const mapboxgl = await import("mapbox-gl/esm");
-        if (cancelled || !currentMap.isStyleLoaded() || !currentMap.getContainer().isConnected) return;
-        markersAdded = true;
-        const bounds = new mapboxgl.LngLatBounds();
-        const failedMarkers: string[] = [];
-        for (const institution of validInstitutions) {
-          try {
-            const element = document.createElement("button");
-            element.type = "button";
-            element.setAttribute(
-              "aria-label",
-              `${institution.name}, ${institution.countryName}`
-            );
-            element.title = `${institution.name} · ${institution.latitude}, ${institution.longitude}`;
-            element.style.cssText = [
-              "width:20px",
-              "height:20px",
-              "border:3px solid white",
-              "border-radius:50%",
-              "background:#00A86B",
-              "box-shadow:0 2px 8px rgba(15,23,42,.55)",
-              "cursor:pointer",
-            ].join(";");
-
-            const popupContent = document.createElement("div");
-            const title = document.createElement("strong");
-            title.textContent = institution.name;
-            const country = document.createElement("div");
-            country.textContent = institution.countryName;
-            const coordinates = document.createElement("div");
-            coordinates.textContent = `${institution.latitude}, ${institution.longitude}`;
-            const accuracy = document.createElement("div");
-            accuracy.textContent = institution.locationSource === "exact"
-              ? "Exact saved location"
-              : `Approximate ${institution.locationSource} center`;
-            accuracy.style.cssText = institution.locationSource === "exact"
-              ? "color:#047857;font-weight:600"
-              : "color:#0369a1;font-weight:600";
-            popupContent.append(title, country, accuracy, coordinates);
-            const link = document.createElement("a");
-            link.href = `/dashboard/institutions/${encodeURIComponent(institution.id)}`;
-            link.textContent = "View institution";
-            link.className = "mt-2 inline-block font-medium text-teal-700 underline";
-            popupContent.append(link);
-
-            const marker = new mapboxgl.Marker({ element, anchor: "center" })
-              .setLngLat([institution.longitude, institution.latitude])
-              .setPopup(new mapboxgl.Popup({ offset: 14 }).setDOMContent(popupContent))
-              .addTo(currentMap);
-            markers.push(marker);
-            bounds.extend([institution.longitude, institution.latitude]);
-          } catch (markerError) {
-            const reason = markerError instanceof Error ? markerError.message : String(markerError);
-            failedMarkers.push(`${institution.name}: ${reason}`);
-          }
-        }
-
-        if (validInstitutions.length === 1 && markers.length === 1) {
-          currentMap.setCenter([validInstitutions[0].longitude, validInstitutions[0].latitude]);
-          currentMap.setZoom(5);
-        } else if (markers.length > 1) {
-          currentMap.fitBounds(bounds, { padding: 64, maxZoom: 6, duration: 0 });
-        }
-
-        if (failedMarkers.length) {
-          setError(`Could not place ${failedMarkers.length} institution marker(s). ${failedMarkers[0]}`);
-        } else if (invalidCount > 0) {
-          setError(`Skipped ${invalidCount} institution(s) with invalid coordinates. Latitude must be between -90 and 90 and longitude between -180 and 180.`);
-        } else {
-          setError("");
-        }
-      } catch (markerError) {
-        if (!cancelled) {
-          const reason = markerError instanceof Error ? markerError.message : String(markerError);
-          setError(`Mapbox could not create institution markers: ${reason}`);
-        }
-      }
-    }
-
-    currentMap.on("style.load", updateMarkers);
-    void updateMarkers();
-    return () => {
-      cancelled = true;
-      currentMap.off("style.load", updateMarkers);
-      markers.forEach((marker) => marker.remove());
+    const onClusterClick = (event: { point: { x: number; y: number } }) => {
+      const feature = map.queryRenderedFeatures([event.point.x, event.point.y], { layers: ["institution-clusters"] })[0] as unknown as RenderedFeature | undefined;
+      const clusterId = feature?.properties?.cluster_id as number | undefined;
+      const source = map.getSource("institutions") as GeoJSONSource | undefined;
+      if (clusterId === undefined || !source) return;
+      source.getClusterExpansionZoom(clusterId, (expansionError, zoom) => {
+        if (expansionError || zoom === null || zoom === undefined) return;
+        map.easeTo({ center: feature!.geometry.coordinates, zoom });
+      });
     };
-  }, [institutions, map, ready]);
+    const onPointClick = (event: { point: { x: number; y: number } }) => {
+      const feature = map.queryRenderedFeatures([event.point.x, event.point.y], { layers: ["institution-point"] })[0] as unknown as RenderedFeature | undefined;
+      const id = feature?.properties?.id;
+      if (typeof id === "string") openInstitution(id);
+    };
+    const pointer = () => { map.getCanvas().style.cursor = "pointer"; };
+    const reset = () => { map.getCanvas().style.cursor = ""; };
+
+    map.on("click", "institution-clusters", onClusterClick);
+    map.on("click", "institution-point", onPointClick);
+    map.on("mouseenter", "institution-clusters", pointer);
+    map.on("mouseenter", "institution-point", pointer);
+    map.on("mouseleave", "institution-clusters", reset);
+    map.on("mouseleave", "institution-point", reset);
+    return () => {
+      map.off("click", "institution-clusters", onClusterClick);
+      map.off("click", "institution-point", onPointClick);
+      map.off("mouseenter", "institution-clusters", pointer);
+      map.off("mouseenter", "institution-point", pointer);
+      map.off("mouseleave", "institution-clusters", reset);
+      map.off("mouseleave", "institution-point", reset);
+    };
+  }, [map, openInstitution, ready]);
+
+  // Re-frame the map whenever the placed institutions actually change.
+  useEffect(() => {
+    const mapboxgl = mapboxRef.current;
+    const points = institutionsRef.current;
+    if (!map || !ready || !mapboxgl || points.length === 0) return;
+    if (points.length === 1) {
+      map.jumpTo({ center: [points[0].longitude, points[0].latitude], zoom: 5 });
+      return;
+    }
+    const bounds = new mapboxgl.LngLatBounds();
+    points.forEach((point) => bounds.extend([point.longitude, point.latitude]));
+    map.fitBounds(bounds, { padding: 64, maxZoom: 6, duration: 0 });
+  }, [institutionsKey, map, ready]);
 
   if (!accessToken) {
     return (
@@ -323,25 +437,78 @@ export default function MapboxInstitutionMap({
     );
   }
 
+  const statuses = [...new Set(validInstitutions.map((institution) => institution.status))];
+  const hasUnloadedCoverage = validInstitutions.some((institution) => !(institution.id in coverageById));
+  const hasCoverage = coverageData.features.length > 0;
+
   return (
-    <div className="relative h-[600px] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#e8f2f3]">
-      <div ref={containerRef} role="region" aria-label="Map of institution locations" className="h-full w-full" />
-      {coverage.length > 0 && (
-        <div className="absolute bottom-4 left-4 z-10 flex flex-wrap gap-3 rounded-lg bg-white/95 px-3 py-2 text-xs font-medium text-slate-700 shadow">
-          <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#00A86B]" />Assigned province</span>
-          <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#FACC15]" />Assigned commune / subdivision</span>
-        </div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <label className="flex items-center gap-2 font-medium text-slate-700">
+          Focus on
+          <select
+            value={selectedId}
+            onChange={(event) => event.target.value && openInstitution(event.target.value)}
+            disabled={!ready || validInstitutions.length === 0}
+            className="max-w-[16rem] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-normal outline-none focus:border-teal-600 disabled:opacity-50"
+          >
+            <option value="">Select an institution…</option>
+            {validInstitutions.map((institution) => (
+              <option key={institution.id} value={institution.id}>{institution.name}</option>
+            ))}
+          </select>
+        </label>
+        {validInstitutions.length > AUTO_COVERAGE_LIMIT && hasUnloadedCoverage && (
+          <button
+            type="button"
+            onClick={() => void loadCoverage(validInstitutions.map((institution) => institution.id))}
+            disabled={loadingCoverage}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Show all coverage areas
+          </button>
+        )}
+        <span role="status" aria-live="polite" className="text-xs text-slate-500">
+          {loadingCoverage ? "Loading coverage areas…" : ""}
+        </span>
+        {coverageError && <span role="alert" className="text-xs text-red-700">{coverageError}</span>}
+      </div>
+      <p className="sr-only">
+        {validInstitutions.length} institutions are placed on the map. Use the Focus on menu or the table below to read their details.
+      </p>
+      {invalidCount > 0 && (
+        <p className="text-xs text-amber-800">
+          {invalidCount} institution(s) have invalid coordinates and are not shown on the map.
+        </p>
       )}
-      {!ready && !error && (
-        <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 text-sm text-slate-700">
-          Loading Mapbox map...
+
+      <div className="relative h-[600px] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#e8f2f3]">
+        <div ref={containerRef} role="region" aria-label="Map of institution locations" className="h-full w-full" />
+        <div className="absolute bottom-4 left-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap gap-3 rounded-lg bg-white/95 px-3 py-2 text-xs font-medium text-slate-700 shadow">
+          {statuses.map((status) => (
+            <span key={status} className="inline-flex items-center gap-2">
+              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: STATUS_COLORS[status] ?? FALLBACK_STATUS_COLOR }} />
+              {status.charAt(0) + status.slice(1).toLowerCase()}
+            </span>
+          ))}
+          {hasCoverage && (
+            <>
+              <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#00A86B]" />Assigned province</span>
+              <span className="inline-flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-[#FACC15]" />Assigned commune / subdivision</span>
+            </>
+          )}
         </div>
-      )}
-      {error && (
-        <div role="alert" className="absolute inset-x-4 top-4 z-20 rounded-lg border border-red-200 bg-white/95 p-3 text-sm text-red-800 shadow">
-          Mapbox map error: {error}
-        </div>
-      )}
+        {!ready && !error && (
+          <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 text-sm text-slate-700">
+            Loading Mapbox map...
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="absolute inset-x-4 top-4 z-20 rounded-lg border border-red-200 bg-white/95 p-3 text-sm text-red-800 shadow">
+            Mapbox map error: {error}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

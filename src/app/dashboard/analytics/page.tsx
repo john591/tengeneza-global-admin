@@ -1,158 +1,145 @@
+import PageHeader from "@/components/page-header";
 import Link from "next/link";
-import { ArrowUpRight, BarChart3, Building2, Globe2, Users } from "lucide-react";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { Activity, ArrowUpRight, Building2, Globe2, ShieldCheck, Users } from "lucide-react";
 
-type Organization = { id: string; name: string; status: string; country_code: string | null; created_at: string };
-type Country = { code: string; name: string };
-type Membership = { status: string };
-type RoleRow = { role: string; revoked_at: string | null };
-type Invitation = { status: string };
+import { requireSuperuser } from "@/lib/auth";
+import MonthlyBarChart from "./components/monthly-bar-chart";
+import { Delta, DistributionList, Metric, Panel, formatLabel } from "./components/analytics-parts";
+import { RANGES, countRows, sumCounts, type AnalyticsSnapshot, type Range } from "./types";
 
-function makeMonthSeries(organizations: Organization[]) {
-  const current = new Date();
-  current.setUTCDate(1);
-  current.setUTCHours(0, 0, 0, 0);
-  const months = Array.from({ length: 6 }, (_, index) => {
-    const date = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - (5 - index), 1));
-    return {
-      key: `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`,
-      label: new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(date),
-      count: 0,
-    };
-  });
-  const byMonth = new Map(months.map((month) => [month.key, month]));
-  for (const organization of organizations) {
-    const date = new Date(organization.created_at);
-    if (Number.isNaN(date.getTime())) continue;
-    const month = byMonth.get(`${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`);
-    if (month) month.count += 1;
-  }
-  return months;
+function rangeOf(value: string | string[] | undefined): Range {
+  const parsed = Number(Array.isArray(value) ? value[0] : value);
+  return (RANGES as readonly number[]).includes(parsed) ? (parsed as Range) : 12;
 }
 
-function countBy<T>(rows: T[], key: (row: T) => string) {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const label = key(row).trim() || "Unassigned";
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return [...counts.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+function percent(part: number, whole: number) {
+  return whole ? Math.round((part / whole) * 100) : 0;
 }
 
-function Metric({ label, value, note, icon: Icon }: { label: string; value: number; note: string; icon: typeof Building2 }) {
-  return (
-    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-800"><Icon size={20} /></div>
-      <p className="mt-5 text-3xl font-bold tabular-nums text-slate-900">{value.toLocaleString()}</p>
-      <h2 className="mt-1 font-semibold text-slate-700">{label}</h2>
-      <p className="mt-1 text-xs text-slate-500">{note}</p>
-    </article>
-  );
-}
+export default async function AnalyticsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  await connection();
+  const auth = await requireSuperuser();
+  if (!auth.ok) redirect(auth.reason === "unauthenticated" ? "/login" : "/dashboard");
 
-export default async function AnalyticsPage() {
-  const admin = createAdminClient();
-  const [organizationResult, countryResult, membershipResult, roleResult, invitationResult] = await Promise.all([
-    admin.from("organizations").select("id, name, status, country_code, created_at").order("created_at", { ascending: false }),
-    admin.from("countries").select("code, name"),
-    admin.from("organization_members").select("status"),
-    admin.from("user_roles").select("role, revoked_at").is("revoked_at", null),
-    admin.from("organization_invitations").select("status"),
-  ]);
-  const organizations = (organizationResult.data ?? []) as Organization[];
-  const countries = (countryResult.data ?? []) as Country[];
-  const memberships = (membershipResult.data ?? []) as Membership[];
-  const roles = (roleResult.data ?? []) as RoleRow[];
-  const invitations = (invitationResult.data ?? []) as Invitation[];
-  const countryNames = new Map(countries.map((country) => [country.code.trim(), country.name]));
-  const statusRows = countBy(organizations, (row) => row.status.toUpperCase());
-  const membershipRows = countBy(memberships, (row) => row.status.toUpperCase());
-  const invitationRows = countBy(invitations, (row) => row.status.toUpperCase());
-  const roleCounts = countBy(roles, (row) => row.role.toUpperCase());
-  const countryCounts = countBy(organizations.filter((row) => row.country_code), (row) => countryNames.get(row.country_code?.trim() ?? "") ?? row.country_code ?? "Unassigned").slice(0, 8);
-  const months = makeMonthSeries(organizations);
-  const maxMonthly = Math.max(1, ...months.map((month) => month.count));
-  const errors = [organizationResult, countryResult, membershipResult, roleResult, invitationResult]
-    .filter((result) => result.error)
-    .map((result) => result.error!.message);
+  const range = rangeOf((await searchParams).range);
+  const { data, error } = await auth.supabase.rpc("global_admin_analytics", { p_months: range });
+  const snapshot = (error ? null : data) as AnalyticsSnapshot | null;
 
   return (
     <main className="mx-auto w-full max-w-[1500px] space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900">Analytics</h1>
-          <p className="mt-2 text-sm text-slate-500">Current platform statistics calculated from Supabase records.</p>
+      <PageHeader title="Analytics" description={<>Platform activity aggregated in the database.{snapshot && <> Updated {new Date(snapshot.generatedAt).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}.</>}</>} actions={
+        <nav aria-label="Time range" className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+          {RANGES.map((value) => (
+            <Link key={value} href={value === 12 ? "/dashboard/analytics" : `/dashboard/analytics?range=${value}`} aria-current={value === range ? "page" : undefined}
+              className={`rounded-md px-3 py-1.5 text-sm font-semibold ${value === range ? "bg-teal-700 text-white" : "text-slate-600 hover:bg-slate-50"}`}>
+              {value} months
+            </Link>
+          ))}
+        </nav>
+      } />
+
+      {!snapshot ? (
+        <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+          <p className="font-semibold">Analytics could not be loaded.</p>
+          <p className="mt-1">
+            {error?.code === "PGRST202"
+              ? <>Apply the migration <code className="rounded bg-white px-1.5 py-0.5">20261213000600_analytics_and_data_model.sql</code> in Supabase, then reload this page.</>
+              : "The database did not return analytics. Reload the page, and check the Supabase logs if the problem persists."}
+          </p>
         </div>
-        <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">Live database aggregates</span>
-      </header>
-
-      {errors.length > 0 && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p className="font-semibold">Some analytics could not be loaded.</p><p className="mt-1 break-words">{errors.join(" · ")}</p></div>}
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Institutions" value={organizations.length} note="Organizations registered" icon={Building2} />
-        <Metric label="Countries" value={countries.length} note="Countries configured" icon={Globe2} />
-        <Metric label="Memberships" value={memberships.length} note="Organization membership records" icon={Users} />
-        <Metric label="Invitations" value={invitations.length} note="Invitation records" icon={BarChart3} />
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-2">
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div><h2 className="font-bold text-slate-900">Institution registrations</h2><p className="mt-1 text-sm text-slate-500">Created per month over the last six months.</p></div>
-            <BarChart3 size={21} className="text-teal-700" />
-          </div>
-          <div className="mt-8 grid h-56 grid-cols-6 items-end gap-3 border-b border-slate-200 pb-2">
-            {months.map((month) => (
-              <div key={month.key} className="flex h-full flex-col items-center justify-end gap-2">
-                <span className="text-xs font-semibold tabular-nums text-slate-600">{month.count}</span>
-                <div className="flex h-40 w-full items-end rounded-t-md bg-slate-50">
-                  <div className="w-full rounded-t-md bg-teal-600 transition-all" style={{ height: `${month.count ? Math.max(8, (month.count / maxMonthly) * 100) : 0}%` }} title={`${month.count} registrations`} />
-                </div>
-                <span className="text-xs text-slate-500">{month.label}</span>
-              </div>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-slate-500">Based on organization creation timestamps.</p>
-        </article>
-
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="font-bold text-slate-900">Institutions by status</h2>
-          <p className="mt-1 text-sm text-slate-500">Status distribution from organization records.</p>
-          {statusRows.length === 0 ? <p className="mt-8 text-sm text-slate-500">No institutions recorded yet.</p> : <ul className="mt-6 space-y-4">{statusRows.map((row) => <DistributionRow key={row.label} label={row.label} count={row.count} total={organizations.length} />)}</ul>}
-        </article>
-
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="font-bold text-slate-900">Memberships and invitations</h2>
-          <p className="mt-1 text-sm text-slate-500">Current status of access records.</p>
-          <div className="mt-5 grid gap-6 sm:grid-cols-2">
-            <StatusGroup title="Membership status" rows={membershipRows} />
-            <StatusGroup title="Invitation status" rows={invitationRows} />
-          </div>
-        </article>
-
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="font-bold text-slate-900">Institutions by country</h2>
-          <p className="mt-1 text-sm text-slate-500">Top countries by registered institutions.</p>
-          {countryCounts.length === 0 ? <p className="mt-8 text-sm text-slate-500">No institution country assignments found.</p> : <ul className="mt-6 space-y-4">{countryCounts.map((row) => <DistributionRow key={row.label} label={row.label} count={row.count} total={organizations.length} />)}</ul>}
-          <Link href="/dashboard/countries" className="mt-6 inline-flex items-center gap-1 text-sm font-semibold text-teal-800 hover:text-teal-950">Manage countries <ArrowUpRight size={15} /></Link>
-        </article>
-
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm xl:col-span-2">
-          <h2 className="font-bold text-slate-900">Active role assignments</h2>
-          <p className="mt-1 text-sm text-slate-500">Role counts excluding revoked assignments.</p>
-          {roleCounts.length === 0 ? <p className="mt-6 text-sm text-slate-500">No active role assignments found.</p> : <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{roleCounts.map((row) => <div key={row.label} className="rounded-xl bg-slate-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{row.label}</p><p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">{row.count.toLocaleString()}</p></div>)}</div>}
-        </article>
-      </section>
+      ) : (
+        <AnalyticsContent snapshot={snapshot} />
+      )}
     </main>
   );
 }
 
-function DistributionRow({ label, count, total }: { label: string; count: number; total: number }) {
-  const width = total ? (count / total) * 100 : 0;
-  return <li><div className="mb-1.5 flex justify-between gap-3 text-sm"><span className="truncate font-medium text-slate-700">{label}</span><span className="tabular-nums text-slate-500">{count.toLocaleString()}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-600" style={{ width: `${width}%` }} /></div></li>;
+function AnalyticsContent({ snapshot }: { snapshot: AnalyticsSnapshot }) {
+  const { users, organizations } = snapshot;
+  const organizationStatus = countRows(organizations.byStatus);
+  const membershipRows = countRows(snapshot.memberships);
+  const invitationRows = countRows(snapshot.invitations);
+  const invitationTotal = sumCounts(snapshot.invitations);
+  const accepted = Number(snapshot.invitations.ACCEPTED ?? 0);
+  const failed = Number(snapshot.invitations.FAILED ?? 0);
+  const activeInstitutions = Number(organizations.byStatus.ACTIVE ?? 0);
+
+  return (
+    <>
+      <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric label="Institutions" value={organizations.total} note={`${activeInstitutions.toLocaleString()} active · ${organizations.newLast30Days} new in the last 30 days`} icon={Building2}>
+          <Delta current={organizations.newLast30Days} previous={organizations.newPrevious30Days} />
+        </Metric>
+        <Metric label="User accounts" value={users.total} note={`${users.newLast30Days} new in the last 30 days`} icon={Users}>
+          <Delta current={users.newLast30Days} previous={users.newPrevious30Days} />
+        </Metric>
+        <Metric label="Active users" value={users.activeLast30Days} note={`${percent(users.activeLast30Days, users.total)}% of accounts signed in during the last 30 days`} icon={Activity} />
+        <Metric label="Countries" value={snapshot.countries.configured} note={`${snapshot.countries.withInstitutions} with at least one institution`} icon={Globe2} />
+      </section>
+
+      <section aria-label="Trends" className="grid gap-6 xl:grid-cols-3">
+        <MonthlyBarChart title="Institution registrations" description="Institutions created per month." unit="institutions" points={snapshot.series.map((point) => ({ month: point.month, value: point.organizations }))} />
+        <MonthlyBarChart title="New user accounts" description="Accounts created per month." unit="accounts" points={snapshot.series.map((point) => ({ month: point.month, value: point.users }))} />
+        <MonthlyBarChart title="Invitations sent" description="Organization invitations created per month." unit="invitations" points={snapshot.series.map((point) => ({ month: point.month, value: point.invitations }))} />
+      </section>
+
+      <section className="grid gap-6 xl:grid-cols-2">
+        <Panel title="Account health" description="Where user accounts stand today.">
+          <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+            <HealthItem label="Email confirmed" value={users.confirmed} total={users.total} />
+            <HealthItem label="Never signed in" value={users.neverSignedIn} total={users.total} hint="Created but never used" />
+            <HealthItem label="Disabled" value={users.disabled} total={users.total} hint="Sign-in blocked" />
+            <HealthItem label="Active Global Admins" value={snapshot.globalAdmins} hint={snapshot.globalAdmins < 2 ? "Add a second admin to avoid lock-out" : undefined} icon />
+          </dl>
+          <Link href="/dashboard/users" className="mt-6 inline-flex items-center gap-1 text-sm font-semibold text-teal-800 hover:text-teal-950">Manage users <ArrowUpRight size={15} /></Link>
+        </Panel>
+
+        <Panel title="Institutions by status" description="Lifecycle of registered institutions.">
+          <DistributionList rows={organizationStatus} total={organizations.total} empty="No institutions recorded yet." />
+          <Link href="/dashboard/institutions" className="mt-6 inline-flex items-center gap-1 text-sm font-semibold text-teal-800 hover:text-teal-950">Manage institutions <ArrowUpRight size={15} /></Link>
+        </Panel>
+
+        <Panel title="Invitations" description={invitationTotal ? `${percent(accepted, invitationTotal)}% accepted · ${percent(failed, invitationTotal)}% failed to send` : "Invitation outcomes."}>
+          <DistributionList rows={invitationRows} total={invitationTotal} empty="No invitations sent yet." />
+        </Panel>
+
+        <Panel title="Organization memberships" description="Status of membership records.">
+          <DistributionList rows={membershipRows} total={sumCounts(snapshot.memberships)} empty="No memberships recorded yet." />
+        </Panel>
+
+        <Panel title="Institutions by country" description="Top countries by registered institutions.">
+          <DistributionList rows={snapshot.topCountries.map((row) => ({ label: row.name, count: row.count }))} total={organizations.total} empty="No institution has a country yet." />
+          <Link href="/dashboard/countries" className="mt-6 inline-flex items-center gap-1 text-sm font-semibold text-teal-800 hover:text-teal-950">Manage countries <ArrowUpRight size={15} /></Link>
+        </Panel>
+
+        <Panel title="Active role assignments" description="Organization roles, excluding revoked ones.">
+          {snapshot.roles.length === 0 ? <p className="mt-6 text-sm text-slate-500">No active role assignments found.</p> : (
+            <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+              {snapshot.roles.map((row) => (
+                <div key={row.role} className="rounded-xl bg-slate-50 p-4">
+                  <dt className="font-mono text-xs font-semibold text-slate-500" title={formatLabel(row.role)}>{row.role}</dt>
+                  <dd className="mt-2 text-2xl font-bold tabular-nums text-slate-900">{row.count.toLocaleString()}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </Panel>
+      </section>
+    </>
+  );
 }
 
-function StatusGroup({ title, rows }: { title: string; rows: { label: string; count: number }[] }) {
-  return <div><h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>{rows.length ? <ul className="mt-3 space-y-2">{rows.map((row) => <li key={row.label} className="flex justify-between gap-2 text-sm"><span className="text-slate-700">{row.label}</span><span className="font-semibold tabular-nums text-slate-900">{row.count}</span></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No records.</p>}</div>;
+function HealthItem({ label, value, total, hint, icon = false }: { label: string; value: number; total?: number; hint?: string; icon?: boolean }) {
+  return (
+    <div className="rounded-xl bg-slate-50 p-4">
+      <dt className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{icon && <ShieldCheck size={13} aria-hidden />}{label}</dt>
+      <dd className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
+        {value.toLocaleString()}
+        {total !== undefined && <span className="ml-2 text-sm font-medium text-slate-500">{percent(value, total)}%</span>}
+      </dd>
+      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+    </div>
+  );
 }

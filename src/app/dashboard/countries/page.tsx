@@ -1,8 +1,10 @@
+import PageHeader from "@/components/page-header";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import CountryForm from "./components/country-form";
 import CountryAdministrativeBrowser from "./components/country-administrative-browser";
 import GenerateCountryCoordinatesButton from "./components/generate-country-coordinates-button";
+import OchaReimportButton from "./components/ocha-reimport-button";
 
 export const maxDuration = 60;
 
@@ -26,13 +28,7 @@ type Country = {
 export default function CountriesPage() {
   return (
     <main className="w-full space-y-8">
-      <header>
-        <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
-        <h1 className="mt-2 text-2xl font-bold text-slate-900">Country Management</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          Add countries before registering institutions in them. Administrative subdivisions are imported with each country.
-        </p>
-      </header>
+      <PageHeader title="Countries" description="Add a country before registering institutions in it. Its provinces and communes are imported with it and define where institutions can operate." />
 
       <div className="space-y-6">
         <CountryForm />
@@ -42,7 +38,8 @@ export default function CountriesPage() {
       </div>
 
       <p className="text-xs text-slate-500">
-        Administrative division data: geoBoundaries. Country-level source and license details are recorded with each imported dataset.
+        Administrative division data: OCHA Common Operational Datasets via HDX (CC BY-IGO), or geoBoundaries where OCHA has no data.
+        The source and license of each country are recorded with its import and shown in the table above.
       </p>
     </main>
   );
@@ -113,6 +110,9 @@ function CountriesTable({ countries }: { countries: Country[] }) {
                     <p className="mt-0.5 max-w-40 text-xs text-slate-500">
                       {country.subdivision_name} · ADM{country.subdivision_level}
                     </p>
+                    {country.iso3 && (
+                      <OchaReimportButton countryCode={country.code.trim()} countryName={country.name} />
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <p className="tabular-nums text-slate-700">

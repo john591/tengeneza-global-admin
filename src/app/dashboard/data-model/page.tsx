@@ -1,24 +1,26 @@
-import DataModelWorkbench, { type DatabaseModel } from "./components/data-model-workbench";
-import { createClient } from "@/lib/supabase/server";
+import PageHeader from "@/components/page-header";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+
+import { requireSuperuser } from "@/lib/auth";
+import DataModelWorkbench from "./components/data-model-workbench";
+import type { DatabaseModel } from "./types";
 
 export default async function DataModelPage() {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("global_admin_get_data_model");
+  await connection();
+  const auth = await requireSuperuser();
+  if (!auth.ok) redirect(auth.reason === "unauthenticated" ? "/login" : "/dashboard");
+
+  const { data, error } = await auth.supabase.rpc("global_admin_get_data_model");
+  const schemaError = !error ? "" : error.code === "PGRST202"
+    ? "The schema functions are missing. Apply the data-model migrations (20261212000600 and 20261213000600) in Supabase, then reload this page."
+    : "The database did not return its schema. Reload the page, and check the Supabase logs if the problem persists.";
 
   return (
     <main className="mx-auto w-full max-w-[1600px] space-y-8">
-      <header>
-        <p className="text-sm font-medium text-teal-700">TENGENEZA GLOBAL ADMIN</p>
-        <h1 className="mt-2 text-2xl font-bold text-slate-900">Data Model</h1>
-        <p className="mt-2 max-w-3xl text-sm text-slate-500">
-          Explore the database structure and foreign-key relationships. The diagram shows schema only and does not load table records.
-        </p>
-      </header>
+      <PageHeader title="Data model" description="Tables, relationships and row-level security. The diagram shows structure only and never loads table records." />
 
-      <DataModelWorkbench
-        model={data as DatabaseModel | null}
-        schemaError={error?.message ?? ""}
-      />
+      <DataModelWorkbench model={error ? null : (data as DatabaseModel | null)} schemaError={schemaError} />
     </main>
   );
 }

@@ -1,323 +1,280 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
 import {
-  Activity,
-  ArrowUpRight,
+  ArrowRight,
   Building2,
+  CheckCircle2,
   Globe2,
   Mail,
-  MapPin,
-  ShieldCheck,
+  MapPinOff,
+  Plus,
+  ShieldAlert,
+  UserPlus,
   Users,
+  UserX,
+  type LucideIcon,
 } from "lucide-react";
+
+import PageHeader from "@/components/page-header";
+import { requireSuperuser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { AnalyticsSnapshot } from "./analytics/types";
 
-type Organization = {
-  id: string;
-  name: string;
-  status: string;
-  country_code: string | null;
-  created_at: string;
-};
+type Attention = { id: string; tone: "critical" | "warning"; icon: LucideIcon; title: string; detail: string; href: string };
 
-type Country = { code: string; name: string };
-type Invitation = {
-  id: string;
-  organization_id: string;
-  email: string;
-  status: string;
-  created_at: string;
-};
+const STALE_INVITATION_DAYS = 7;
 
-const quickLinks = [
-  {
-    title: "Register an institution",
-    description: "Onboard a new government or public organization.",
-    href: "/dashboard/institutions",
-    icon: Building2,
-  },
-  {
-    title: "Manage platform users",
-    description: "Review users, roles and access permissions.",
-    href: "/dashboard/users",
-    icon: Users,
-  },
-  {
-    title: "Review security",
-    description: "Monitor administrative activity and access.",
-    href: "/dashboard/users",
-    icon: ShieldCheck,
-  },
-];
-
-async function countAuthUsers() {
-  const admin = createAdminClient();
-  const perPage = 1000;
-  let count = 0;
-  let page = 1;
-
-  while (page <= 1000) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
-    if (error) return { count: null as number | null, error: error.message };
-    const users = data.users ?? [];
-    count += users.length;
-    if (users.length < perPage) return { count, error: null as string | null };
-    page += 1;
-  }
-
-  return { count, error: "Account count was capped at 1,000,000 records." };
+function greeting(name: string | null) {
+  const hour = new Date().getUTCHours();
+  const part = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  return name ? `${part}, ${name.split(" ")[0]}` : part;
 }
 
-function formatDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Date unavailable";
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(date);
+function relativeTime(value: string) {
+  const seconds = (new Date(value).getTime() - Date.now()) / 1000;
+  const format = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const steps: [Intl.RelativeTimeFormatUnit, number][] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  for (const [unit, size] of steps) if (Math.abs(seconds) >= size) return format.format(Math.round(seconds / size), unit);
+  return "just now";
 }
 
 export default async function DashboardPage() {
-  const admin = createAdminClient();
-  const [organizationResult, countryResult, memberCountResult, invitationResult, pendingInvitationCountResult, authUserResult] = await Promise.all([
-    admin.from("organizations").select("id, name, status, country_code, created_at").order("created_at", { ascending: false }),
-    admin.from("countries").select("code, name").order("name"),
-    admin.from("organization_members").select("id", { count: "exact", head: true }).eq("status", "ACTIVE"),
-    admin.from("organization_invitations").select("id, organization_id, email, status, created_at").order("created_at", { ascending: false }).limit(8),
-    admin.from("organization_invitations").select("id", { count: "exact", head: true }).eq("status", "PENDING"),
-    countAuthUsers(),
-  ]);
-
-  const organizations = (organizationResult.data ?? []) as Organization[];
-  const countries = (countryResult.data ?? []) as Country[];
-  const invitations = (invitationResult.data ?? []) as Invitation[];
-  const countryNames = new Map(countries.map((country) => [country.code.trim(), country.name]));
-  const activeOrganizations = organizations.filter((organization) => organization.status.toUpperCase() === "ACTIVE").length;
-  const pendingOrganizations = organizations.filter((organization) => organization.status.toUpperCase() === "PENDING").length;
-  const suspendedOrganizations = organizations.filter((organization) => organization.status.toUpperCase() === "SUSPENDED").length;
-  const organizationCountByCountry = new Map<string, number>();
-  for (const organization of organizations) {
-    const code = organization.country_code?.trim();
-    if (code) organizationCountByCountry.set(code, (organizationCountByCountry.get(code) ?? 0) + 1);
-  }
-  const geographicCoverage = [...organizationCountByCountry.entries()]
-    .map(([code, count]) => ({ code, name: countryNames.get(code) ?? code, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-    .slice(0, 6);
-  const maxCountryOrganizations = Math.max(1, ...geographicCoverage.map((country) => country.count));
-
-  const organizationActivities = organizations.slice(0, 6).map((organization) => ({
-    key: `organization-${organization.id}`,
-    title: organization.name,
-    detail: `Institution registered · ${organization.status}`,
-    date: organization.created_at,
-    icon: Building2,
-  }));
-  const organizationNames = new Map(organizations.map((organization) => [organization.id, organization.name]));
-  const invitationActivities = invitations.slice(0, 6).map((invitation) => ({
-    key: `invitation-${invitation.id}`,
-    title: invitation.email,
-    detail: `Invitation · ${organizationNames.get(invitation.organization_id) ?? "Institution"} · ${invitation.status}`,
-    date: invitation.created_at,
-    icon: Mail,
-  }));
-  const recentActivity = [...organizationActivities, ...invitationActivities]
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    .slice(0, 8);
-
-  const databaseErrors = [
-    organizationResult.error?.message,
-    countryResult.error?.message,
-    memberCountResult.error?.message,
-    invitationResult.error?.message,
-    pendingInvitationCountResult.error?.message,
-    authUserResult.error,
-  ].filter((error): error is string => Boolean(error));
-
-  const metrics = [
-    {
-      title: "Institutions",
-      value: organizationResult.error ? "Unavailable" : organizations.length.toLocaleString(),
-      description: `${activeOrganizations} active · ${pendingOrganizations} pending · ${suspendedOrganizations} suspended`,
-      icon: Building2,
-      color: "bg-blue-50 text-blue-700",
-    },
-    {
-      title: "User accounts",
-      value: authUserResult.count === null ? "Unavailable" : authUserResult.count.toLocaleString(),
-      description: memberCountResult.error ? "Membership count unavailable" : `${memberCountResult.count ?? 0} active institution memberships`,
-      icon: Users,
-      color: "bg-violet-50 text-violet-700",
-    },
-    {
-      title: "Countries",
-      value: countryResult.error ? "Unavailable" : countries.length.toLocaleString(),
-      description: `${organizationCountByCountry.size} with registered institutions`,
-      icon: Globe2,
-      color: "bg-teal-50 text-teal-700",
-    },
-    {
-      title: "Pending invitations",
-      value: pendingInvitationCountResult.error ? "Unavailable" : (pendingInvitationCountResult.count ?? 0).toLocaleString(),
-      description: "Awaiting acceptance",
-      icon: Mail,
-      color: "bg-amber-50 text-amber-700",
-    },
-  ];
+  await connection();
+  const auth = await requireSuperuser();
+  if (!auth.ok) redirect(auth.reason === "unauthenticated" ? "/login" : "/login?error=unauthorized");
+  const name = typeof auth.user.user_metadata?.full_name === "string" ? auth.user.user_metadata.full_name : null;
 
   return (
-    <div className="mx-auto max-w-[1500px] space-y-8">
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-sm text-teal-700">
-            <span className={`h-2 w-2 rounded-full ${databaseErrors.length ? "bg-amber-500" : "bg-teal-500"}`} />
-            Global control center
-          </div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Overview</h1>
-          <p className="mt-2 text-sm text-slate-500">Live totals and recent records from the Tengeneza database.</p>
-        </div>
+    <div className="mx-auto max-w-[1400px] space-y-8">
+      <PageHeader
+        title={greeting(name)}
+        description="What needs your attention across institutions, people and geography."
+        actions={
+          <>
+            <Link href="/dashboard/institutions/new" className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800">
+              <Plus size={16} aria-hidden /> New institution
+            </Link>
+            <Link href="/dashboard/users" className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:border-teal-500 hover:text-teal-800">
+              <UserPlus size={16} aria-hidden /> Manage users
+            </Link>
+          </>
+        }
+      />
 
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs text-slate-500">Database status</p>
-          <div className="mt-1 flex items-center gap-2">
-            <span className={`h-2 w-2 rounded-full ${databaseErrors.length ? "bg-amber-500" : "bg-emerald-500"}`} />
-            <span className="text-sm font-semibold text-slate-700">{databaseErrors.length ? "Some data unavailable" : "Connected · live data"}</span>
-          </div>
-        </div>
-      </section>
-
-      {databaseErrors.length > 0 && (
-        <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <p className="font-semibold">Some dashboard totals could not be loaded.</p>
-          <p className="mt-1 break-words">{databaseErrors.join(" · ")}</p>
-        </div>
-      )}
-
-      <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        {metrics.map((metric) => {
-          const Icon = metric.icon;
-          return (
-            <div key={metric.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-md">
-              <div className="flex items-start justify-between">
-                <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${metric.color}`}><Icon size={23} /></div>
-                <ArrowUpRight size={18} className="text-slate-300" />
-              </div>
-              <p className="mt-6 text-3xl font-bold text-slate-900">{metric.value}</p>
-              <p className="mt-1 font-semibold text-slate-700">{metric.title}</p>
-              <p className="mt-1 text-xs text-slate-500">{metric.description}</p>
-            </div>
-          );
-        })}
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 xl:col-span-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">Institution status</h2>
-              <p className="mt-1 text-sm text-slate-500">Current organization records grouped by status.</p>
-            </div>
-            <Activity className="text-teal-600" size={23} />
-          </div>
-          <div className="mt-6 space-y-4">
-            {[
-              { label: "Active", count: activeOrganizations, color: "bg-emerald-500" },
-              { label: "Pending", count: pendingOrganizations, color: "bg-amber-400" },
-              { label: "Suspended", count: suspendedOrganizations, color: "bg-rose-400" },
-              { label: "Other / closed", count: Math.max(0, organizations.length - activeOrganizations - pendingOrganizations - suspendedOrganizations), color: "bg-slate-400" },
-            ].map((status) => (
-              <div key={status.label}>
-                <div className="mb-1.5 flex items-center justify-between text-sm">
-                  <span className="font-medium text-slate-700">{status.label}</span>
-                  <span className="tabular-nums text-slate-500">{status.count.toLocaleString()}</span>
-                </div>
-                <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-                  <div className={`h-full rounded-full ${status.color}`} style={{ width: `${organizations.length ? (status.count / organizations.length) * 100 : 0}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-slate-900">Geographic coverage</h2>
-            <MapPin size={22} className="text-teal-600" />
-          </div>
-          {geographicCoverage.length === 0 ? (
-            <div className="mt-6 flex min-h-40 flex-col items-center justify-center rounded-xl bg-slate-50 p-5 text-center">
-              <Globe2 size={34} className="text-slate-400" />
-              <p className="mt-3 text-sm text-slate-500">No institutions are attached to a country yet.</p>
-            </div>
-          ) : (
-            <ul className="mt-5 space-y-4">
-              {geographicCoverage.map((country) => (
-                <li key={country.code}>
-                  <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
-                    <span className="truncate font-medium text-slate-700">{country.name}</span>
-                    <span className="shrink-0 tabular-nums text-slate-500">{country.count}</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div className="h-full rounded-full bg-teal-600" style={{ width: `${(country.count / maxCountryOrganizations) * 100}%` }} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-4 text-xs text-slate-500">Showing institutions in {organizationCountByCountry.size} countries.</p>
-        </div>
-      </section>
-
-      <section>
-        <div className="mb-4">
-          <h2 className="text-lg font-bold text-slate-900">Quick access</h2>
-          <p className="mt-1 text-sm text-slate-500">Frequently used administration functions.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          {quickLinks.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link key={item.title} href={item.href} className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-300 hover:shadow-md">
-                <div className="flex items-center justify-between">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700"><Icon size={22} /></div>
-                  <ArrowUpRight size={19} className="text-slate-400 transition group-hover:text-teal-600" />
-                </div>
-                <h3 className="mt-5 font-semibold text-slate-900">{item.title}</h3>
-                <p className="mt-2 text-sm leading-6 text-slate-500">{item.description}</p>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex items-center gap-3">
-          <ShieldCheck size={23} className="text-teal-600" />
-          <div>
-            <h2 className="font-bold text-slate-900">Recent database activity</h2>
-            <p className="mt-1 text-sm text-slate-500">Latest institution registrations and invitations.</p>
-          </div>
-        </div>
-        {recentActivity.length === 0 ? (
-          <p className="mt-6 border-t border-slate-100 py-8 text-center text-sm text-slate-500">No institution or invitation records are available yet.</p>
-        ) : (
-          <ul className="mt-5 divide-y divide-slate-100">
-            {recentActivity.map((activity) => {
-              const Icon = activity.icon;
-              return (
-                <li key={activity.key} className="flex flex-wrap items-center gap-3 py-3 first:pt-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600"><Icon size={17} /></span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-slate-800">{activity.title}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">{activity.detail}</p>
-                  </div>
-                  <time className="text-xs text-slate-500" dateTime={activity.date}>{formatDate(activity.date)} UTC</time>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      <Suspense fallback={<OverviewSkeleton />}>
+        <OverviewContent supabase={auth.supabase} />
+      </Suspense>
     </div>
   );
 }
+
+async function OverviewContent({ supabase }: { supabase: Awaited<ReturnType<typeof requireSuperuser>>["supabase"] }) {
+  const admin = createAdminClient();
+  const staleBefore = new Date(Date.now() - STALE_INVITATION_DAYS * 86400_000).toISOString();
+
+  const [analytics, organizations, primaryAdmins, coverage, staleInvitations, failedInvitations, unlinkedCommunes, recent] = await Promise.all([
+    supabase.rpc("global_admin_analytics", { p_months: 6 }),
+    admin.from("organizations").select("id, name, status").neq("status", "CLOSED"),
+    admin.from("organization_members").select("organization_id").eq("is_primary_admin", true).eq("status", "ACTIVE"),
+    admin.from("organization_provinces").select("organization_id"),
+    admin.from("organization_invitations").select("id", { count: "exact", head: true }).eq("status", "PENDING").lt("created_at", staleBefore),
+    admin.from("organization_invitations").select("id", { count: "exact", head: true }).eq("status", "FAILED"),
+    admin.from("communes").select("id", { count: "exact", head: true }).is("province_id", null),
+    admin.from("global_admin_audit_logs").select("id, occurred_at, action, table_name, record_key").order("occurred_at", { ascending: false }).limit(8),
+  ]);
+
+  const snapshot = (analytics.error ? null : analytics.data) as AnalyticsSnapshot | null;
+  const openOrganizations = organizations.data ?? [];
+  const withPrimaryAdmin = new Set((primaryAdmins.data ?? []).map((row) => row.organization_id));
+  const withCoverage = new Set((coverage.data ?? []).map((row) => row.organization_id));
+  const activeWithoutAdmin = openOrganizations.filter((organization) => organization.status === "ACTIVE" && !withPrimaryAdmin.has(organization.id));
+  const withoutCoverage = openOrganizations.filter((organization) => !withCoverage.has(organization.id));
+
+  const attention: Attention[] = [];
+  if (snapshot && snapshot.globalAdmins < 2) {
+    attention.push({ id: "admins", tone: "critical", icon: ShieldAlert, title: "Only one active Global Admin", detail: "If this account is lost, nobody can administer the platform. Add a second one.", href: "/dashboard/users" });
+  }
+  if (activeWithoutAdmin.length) {
+    attention.push({ id: "no-admin", tone: "critical", icon: UserX, title: `${activeWithoutAdmin.length} active institution${activeWithoutAdmin.length === 1 ? "" : "s"} without a primary administrator`, detail: `${activeWithoutAdmin.slice(0, 3).map((organization) => organization.name).join(", ")}${activeWithoutAdmin.length > 3 ? "…" : ""} cannot manage their team.`, href: "/dashboard/institutions" });
+  }
+  if (withoutCoverage.length) {
+    attention.push({ id: "no-coverage", tone: "warning", icon: MapPinOff, title: `${withoutCoverage.length} institution${withoutCoverage.length === 1 ? "" : "s"} without a coverage area`, detail: "No province is assigned, so no report can be routed to them.", href: "/dashboard/institutions" });
+  }
+  if (failedInvitations.count) {
+    attention.push({ id: "failed", tone: "warning", icon: Mail, title: `${failedInvitations.count} invitation${failedInvitations.count === 1 ? "" : "s"} failed to send`, detail: "Resend them from Users → Invitations.", href: "/dashboard/users" });
+  }
+  if (staleInvitations.count) {
+    attention.push({ id: "stale", tone: "warning", icon: Mail, title: `${staleInvitations.count} invitation${staleInvitations.count === 1 ? "" : "s"} pending for over ${STALE_INVITATION_DAYS} days`, detail: "The invitee may have missed the email. Resend or delete them.", href: "/dashboard/users" });
+  }
+  if (unlinkedCommunes.count) {
+    attention.push({ id: "communes", tone: "warning", icon: Globe2, title: `${unlinkedCommunes.count.toLocaleString()} communes not linked to a province`, detail: "Run “Generate / refresh” or re-import the country from OCHA.", href: "/dashboard/countries" });
+  }
+  const loadFailed = [analytics.error, organizations.error, primaryAdmins.error, coverage.error].some(Boolean);
+
+  const organizationsTotal = snapshot?.organizations.total ?? 0;
+  const activeInstitutions = Number(snapshot?.organizations.byStatus.ACTIVE ?? 0);
+
+  return (
+    <>
+      <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile href="/dashboard/institutions" icon={Building2} label="Institutions" value={organizationsTotal} detail={`${activeInstitutions} active`} />
+        <StatTile href="/dashboard/users" icon={Users} label="User accounts" value={snapshot?.users.total} detail={snapshot ? `${snapshot.users.activeLast30Days} active in the last 30 days` : undefined} />
+        <StatTile href="/dashboard/countries" icon={Globe2} label="Countries" value={snapshot?.countries.configured} detail={snapshot ? `${snapshot.countries.withInstitutions} with institutions` : undefined} />
+        <StatTile href="/dashboard/users" icon={Mail} label="Pending invitations" value={snapshot ? Number(snapshot.invitations.PENDING ?? 0) : undefined} detail={staleInvitations.count ? `${staleInvitations.count} older than ${STALE_INVITATION_DAYS} days` : "Awaiting acceptance"} />
+      </section>
+
+      <section className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Panel title="Needs attention" description="Problems that stop institutions or the platform from working.">
+          {loadFailed && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Some checks could not run. Reload the page; if it persists, see Settings.</p>}
+          {attention.length === 0 && !loadFailed ? (
+            <div className="mt-5 flex items-center gap-3 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
+              <CheckCircle2 size={20} aria-hidden className="shrink-0" />
+              <p><strong>All clear.</strong> Every active institution has an administrator and a coverage area, and no invitation is stuck.</p>
+            </div>
+          ) : (
+            <ul className="mt-4 divide-y divide-slate-100">
+              {attention.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li key={item.id}>
+                    <Link href={item.href} className="group -mx-2 flex items-start gap-3 rounded-lg px-2 py-3 hover:bg-slate-50">
+                      <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${item.tone === "critical" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}>
+                        <Icon size={16} aria-hidden />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 text-sm font-medium text-slate-900">
+                          <span className="sr-only">{item.tone === "critical" ? "Critical:" : "Warning:"}</span>
+                          {item.title}
+                        </span>
+                        <span className="mt-0.5 block text-xs leading-5 text-slate-500">{item.detail}</span>
+                      </span>
+                      <ArrowRight size={16} aria-hidden className="mt-1.5 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-teal-700" />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="Recent activity" description="Latest privileged changes, from the audit log." action={<Link href="/dashboard/audit-logs" className="text-sm font-semibold text-teal-800 hover:text-teal-950">View all</Link>}>
+          {recent.error ? (
+            <p className="mt-5 text-sm text-slate-500">The audit log is unavailable.</p>
+          ) : (recent.data ?? []).length === 0 ? (
+            <p className="mt-5 text-sm text-slate-500">No activity recorded yet.</p>
+          ) : (
+            <ol className="mt-4 space-y-3">
+              {(recent.data ?? []).map((entry) => (
+                <li key={entry.id} className="flex items-start gap-3 text-sm">
+                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${entry.action === "DELETE" ? "bg-red-500" : entry.action === "INSERT" ? "bg-emerald-500" : entry.action === "SQL" ? "bg-slate-800" : "bg-sky-500"}`} aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-slate-800">{describeEvent(entry.action, entry.table_name)}</span>
+                    <time dateTime={entry.occurred_at} className="text-xs text-slate-500" title={new Date(entry.occurred_at).toUTCString()}>{relativeTime(entry.occurred_at)}</time>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Panel>
+      </section>
+
+      {snapshot && (
+        <section className="grid gap-6 lg:grid-cols-2">
+          <Panel title="Institutions by status" description="Where registered institutions are in their lifecycle." action={<Link href="/dashboard/analytics" className="text-sm font-semibold text-teal-800 hover:text-teal-950">Analytics</Link>}>
+            <Bars rows={Object.entries(snapshot.organizations.byStatus).map(([label, count]) => ({ label: label.charAt(0) + label.slice(1).toLowerCase(), count: Number(count) })).sort((a, b) => b.count - a.count)} total={organizationsTotal} empty="No institutions yet." />
+          </Panel>
+          <Panel title="Institutions by country" description="Top countries by registered institutions." action={<Link href="/dashboard/countries" className="text-sm font-semibold text-teal-800 hover:text-teal-950">Countries</Link>}>
+            <Bars rows={snapshot.topCountries.slice(0, 6).map((row) => ({ label: row.name, count: row.count }))} total={organizationsTotal} empty="No institution has a country yet." />
+          </Panel>
+        </section>
+      )}
+    </>
+  );
+}
+
+const TABLE_LABELS: Record<string, string> = {
+  organizations: "institution",
+  organization_members: "membership",
+  organization_invitations: "invitation",
+  user_roles: "role assignment",
+  global_admins: "Global Admin access",
+  countries: "country",
+  provinces: "province",
+  communes: "commune",
+  organization_provinces: "institution coverage",
+  organization_communes: "institution communes",
+  users: "user account",
+  sql_editor: "SQL statement",
+};
+
+function describeEvent(action: string, table: string) {
+  const subject = TABLE_LABELS[table] ?? table.replaceAll("_", " ");
+  if (action === "SQL") return "SQL editor statement";
+  const verb = action === "INSERT" ? "Created" : action === "DELETE" ? "Deleted" : "Updated";
+  return `${verb} ${subject}`;
+}
+
+function StatTile({ href, icon: Icon, label, value, detail }: { href: string; icon: LucideIcon; label: string; value: number | undefined; detail?: string }) {
+  return (
+    <Link href={href} className="group rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-300 hover:shadow">
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-medium text-slate-600">{label}</span>
+        <Icon size={18} aria-hidden className="text-slate-400 group-hover:text-teal-700" />
+      </div>
+      <p className="mt-3 text-3xl font-semibold tabular-nums tracking-tight text-slate-900">{value === undefined ? "—" : value.toLocaleString()}</p>
+      {detail && <p className="mt-1 text-xs text-slate-500">{detail}</p>}
+    </Link>
+  );
+}
+
+function Panel({ title, description, action, children }: { title: string; description: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <article className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="font-semibold text-slate-900">{title}</h2>
+          <p className="mt-0.5 text-sm text-slate-500">{description}</p>
+        </div>
+        {action}
+      </div>
+      {children}
+    </article>
+  );
+}
+
+function Bars({ rows, total, empty }: { rows: { label: string; count: number }[]; total: number; empty: string }) {
+  if (!rows.length) return <p className="mt-5 text-sm text-slate-500">{empty}</p>;
+  const max = Math.max(1, ...rows.map((row) => row.count));
+  return (
+    <ul className="mt-5 space-y-3.5">
+      {rows.map((row) => (
+        <li key={row.label}>
+          <div className="mb-1.5 flex justify-between gap-3 text-sm">
+            <span className="truncate text-slate-700">{row.label}</span>
+            <span className="shrink-0 tabular-nums text-slate-500">{row.count.toLocaleString()}<span className="text-slate-400"> · {total ? Math.round((row.count / total) * 100) : 0}%</span></span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+            <div className="h-full rounded-full bg-teal-600" style={{ width: `${(row.count / max) * 100}%` }} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading overview">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-[118px] animate-pulse rounded-xl bg-slate-200/60" />)}
+      </div>
+      <div className="grid gap-6 xl:grid-cols-[3fr_2fr]">
+        <div className="h-72 animate-pulse rounded-xl bg-slate-200/60" />
+        <div className="h-72 animate-pulse rounded-xl bg-slate-200/60" />
+      </div>
+    </div>
+  );
+}
+
