@@ -9,6 +9,8 @@ import {
   ManageProvinceCommunesButton,
 } from "../components/manage-geography-button";
 import EditOrganizationButton from "../components/edit-organization-button";
+import { tenantUrl } from "@/lib/institutions/tenant-url";
+import TenantLink from "@/components/tenant-link";
 
 
 type Organization = {
@@ -104,6 +106,7 @@ export default async function InstitutionDetailsPage({
 
   if (organizationError || !organizationData) notFound();
   const organization = organizationData as Organization;
+  const tenant = tenantUrl(organization.slug);
 
   const { data: countryData } = await supabase
     .from("countries")
@@ -206,7 +209,13 @@ export default async function InstitutionDetailsPage({
             <h1 className="mt-1 text-3xl font-bold text-slate-900">
               {organization.name}
             </h1>
-            <p className="mt-1 text-sm text-slate-500">{organization.slug}</p>
+            <div className="mt-1">
+              {tenant ? (
+                <TenantLink href={tenant.href} label={tenant.label} />
+              ) : (
+                <p className="text-sm text-slate-500">{organization.slug}</p>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Link

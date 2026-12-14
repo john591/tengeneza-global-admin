@@ -4,6 +4,8 @@ import Link from "next/link";
 
 import { requireSuperuser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { tenantUrl } from "@/lib/institutions/tenant-url";
+import TenantLink from "@/components/tenant-link";
 
 import InstitutionUsersManager, { type InstitutionInvitation, type InstitutionUser } from "./components/institution-users-manager";
 
@@ -79,7 +81,8 @@ export default async function InstitutionUsersPage({
       roles: rolesByUserId.get(membership.user_id) ?? [],
     };
   });
-  const availableRoles = [...new Set((roleResult.data ?? []).map((role) => role.role))];
+  const tenant = tenantUrl(organization.slug);
+  const availableRoles =[...new Set((roleResult.data ?? []).map((role) => role.role))];
   const invitations: InstitutionInvitation[] = (invitationResult.data ?? []).map((invitation) => ({
     id: invitation.id,
     email: invitation.email,
@@ -120,9 +123,13 @@ export default async function InstitutionUsersPage({
             <h2 className="font-semibold text-gray-900">
               {organization.name}
             </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Slug: {organization.slug}
-            </p>
+            <div className="mt-1">
+              {tenant ? (
+                <TenantLink href={tenant.href} label={tenant.label} />
+              ) : (
+                <p className="text-sm text-gray-500">Slug: {organization.slug}</p>
+              )}
+            </div>
           </div>
 
           <span
