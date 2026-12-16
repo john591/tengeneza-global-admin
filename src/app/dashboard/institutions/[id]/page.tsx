@@ -11,6 +11,10 @@ import {
 import EditOrganizationButton from "../components/edit-organization-button";
 import { tenantUrl } from "@/lib/institutions/tenant-url";
 import TenantLink from "@/components/tenant-link";
+import { isEmailConfigured } from "@/lib/email/resend";
+import InstitutionReportButton from "../components/institution-report-button";
+import type { SentReport } from "../report-types";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 
 type Organization = {
@@ -190,6 +194,36 @@ export default async function InstitutionDetailsPage({
     (member) => member.membership_status.toUpperCase() === "INVITED"
   ).length;
   const joinedDates = members.map((member) => member.joined_at);
+  // organization_reports is server-only (RLS without policies): read it with the service role.
+  const { data: sentReportData } = await createAdminClient()
+    .from("organization_reports")
+    .select("id, kind, title, period_start, period_end, pdf_path, xlsx_path, sent_at, created_at")
+    .eq("organization_id", organization.id)
+    .order("period_start", { ascending: false })
+    .limit(50);
+  const sentReports: SentReport[] = (sentReportData ?? []).map((report) => ({
+    id: report.id,
+    kind: report.kind,
+    title: report.title,
+    periodStart: report.period_start,
+    periodEnd: report.period_end,
+    hasPdf: Boolean(report.pdf_path),
+    hasXlsx: Boolean(report.xlsx_path),
+    sentAt: report.sent_at,
+    createdAt: report.created_at,
+  }));
+  const reportRecipients = [
+    ...new Map(
+      members
+        .filter((member) => member.membership_status.toUpperCase() === "ACTIVE" && member.user_email)
+        .map((member) => [member.user_id, {
+          userId: member.user_id,
+          name: member.full_name || member.user_email,
+          email: member.user_email,
+          isPrimaryAdmin: member.is_primary_admin,
+        }] as const)
+    ).values(),
+  ].sort((a, b) => Number(b.isPrimaryAdmin) - Number(a.isPrimaryAdmin) || a.name.localeCompare(b.name));
 
   return (
     <section className="mx-auto max-w-7xl space-y-6">
@@ -222,8 +256,16 @@ export default async function InstitutionDetailsPage({
               href={`/dashboard/institutions/${organization.id}/users`}
               className="inline-flex items-center rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
             >
+              <Users size={16} aria-hidden="true" className="mr-2" />
               Manage users
             </Link>
+            <InstitutionReportButton
+              organizationId={organization.id}
+              organizationName={organization.name}
+              recipients={reportRecipients}
+              sentReports={sentReports}
+              emailConfigured={isEmailConfigured()}
+            />
             <span
               className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
                 organization.status === "ACTIVE"
