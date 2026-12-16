@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { BadgeCheck, CheckCircle2, Clock3, ExternalLink, MapPin, XCircle } from "lucide-react";
 import { reviewRepair } from "./actions";
+import RepairCheck from "./repair-check";
 
 export type RepairCase = {
   id: string;
@@ -162,6 +163,8 @@ function RepairCard({ item }: { item: RepairCase }) {
             {item.note}
           </p>
         )}
+
+        {item.after && <RepairCheck after={item.after} />}
 
         <div className="mt-auto space-y-3">
           {mode === "idle" && (

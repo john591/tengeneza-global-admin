@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  FileText,
   Globe2,
   LayoutDashboard,
   LogOut,
@@ -45,6 +46,7 @@ const NAVIGATION: { label: string | null; items: NavItem[] }[] = [
     label: "Monitor",
     items: [
       { name: "Repair reviews", href: "/dashboard/repairs", icon: BadgeCheck },
+      { name: "Monthly reports", href: "/dashboard/monthly-reports", icon: FileText },
       { name: "Analytics", href: "/dashboard/analytics", icon: ChartNoAxesCombined },
       { name: "Audit log", href: "/dashboard/audit-logs", icon: ShieldCheck },
     ],
@@ -67,6 +69,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   analytics: "Analytics",
   "audit-logs": "Audit log",
   repairs: "Repair reviews",
+  "monthly-reports": "Monthly reports",
   "data-model": "Data model",
   "sql-editor": "SQL editor",
   settings: "Settings",
